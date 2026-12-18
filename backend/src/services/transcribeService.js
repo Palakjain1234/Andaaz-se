@@ -104,7 +104,14 @@ export function createTranscribeSession({
   onError,
   onEnd,
 }) {
-  const client = new TranscribeStreamingClient({ region });
+  const resolvedRegion = region?.trim() || process.env.AWS_REGION?.trim();
+  if (!resolvedRegion) {
+    throw new Error(
+      'AWS_REGION is not configured. Set AWS_REGION in backend/.env.'
+    );
+  }
+
+  const client = new TranscribeStreamingClient({ region: resolvedRegion });
   const queue = createAudioChunkQueue();
   const abortController = new AbortController();
   let stoppedByClient = false;

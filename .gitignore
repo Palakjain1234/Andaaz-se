@@ -1,10 +1,13 @@
 # Dependencies
 node_modules/
 
-# Environment variables
+# Environment variables & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+.aws/
+*.pem
+*.key
+*credentials*.json
 
 # Build outputs
 dist/

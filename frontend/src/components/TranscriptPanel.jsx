@@ -4,6 +4,7 @@ import { AlertCircle, MessageSquareQuote } from 'lucide-react';
 const STATUS_META = {
   connecting: { label: 'Connecting', className: 'is-connecting' },
   connected: { label: 'Connected', className: 'is-connected' },
+  recording: { label: 'Recording', className: 'is-recording' },
   disconnected: { label: 'Disconnected', className: 'is-disconnected' },
   error: { label: 'Error', className: 'is-error' },
 };
@@ -19,6 +20,8 @@ export default function TranscriptPanel({
   const scrollContainerRef = useRef(null);
   const displayCook = cookName.trim() || 'Dadi';
   const statusInfo = STATUS_META[connectionStatus] || STATUS_META.disconnected;
+  const isLive =
+    connectionStatus === 'recording' || connectionStatus === 'connected';
   const hasTranscript = finalSegments.length > 0 || Boolean(partialText);
 
   useEffect(() => {
@@ -51,7 +54,8 @@ export default function TranscriptPanel({
         >
           <span
             className={`dot ${
-              connectionStatus === 'connected' && isRecording
+              connectionStatus === 'recording' ||
+              (connectionStatus === 'connected' && isRecording)
                 ? 'is-pulsing'
                 : ''
             }`}
@@ -77,14 +81,14 @@ export default function TranscriptPanel({
         {!hasTranscript ? (
           <div className="transcript-placeholder">
             <p className="transcript-placeholder-main">
-              {connectionStatus === 'connected'
+              {isLive
                 ? `Listening for ${displayCook}'s instructions…`
                 : connectionStatus === 'connecting'
                   ? 'Connecting to live speech recognition…'
                   : `${displayCook}'s instructions will appear here once speech recognition is connected.`}
             </p>
             <p className="transcript-placeholder-sub">
-              {connectionStatus === 'connected'
+              {isLive
                 ? 'Speak naturally in Hindi (hi-IN). Live partial text and finalized sentences will appear here.'
                 : 'Start recording to stream microphone audio to Amazon Transcribe Streaming (hi-IN).'}
             </p>

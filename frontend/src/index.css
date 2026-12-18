@@ -949,6 +949,11 @@ input {
   color: var(--status-sage);
 }
 
+.transcript-status-pill.is-recording {
+  background-color: var(--recording-red-soft);
+  color: var(--recording-red);
+}
+
 .transcript-status-pill.is-connecting {
   background-color: var(--accent-ochre-soft);
   color: var(--accent-ochre);

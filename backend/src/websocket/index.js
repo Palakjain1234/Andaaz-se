@@ -21,6 +21,7 @@ export function attachWebSocketServer(httpServer) {
 
   wss.on('connection', (socket) => {
     console.log('[ws/transcribe] Client connected');
+    let chunkCount = 0;
 
     safeSendJson(socket, {
       type: 'status',
@@ -43,6 +44,9 @@ export function attachWebSocketServer(httpServer) {
         });
       },
       onTranscript(result) {
+        if (!result.isPartial) {
+          console.log(`[ws/transcribe] Final transcript: ${result.text}`);
+        }
         safeSendJson(socket, {
           type: 'transcript',
           ...result,
@@ -60,7 +64,9 @@ export function attachWebSocketServer(httpServer) {
         });
       },
       onEnd() {
-        console.log('[ws/transcribe] Transcribe session ended');
+        console.log(
+          `[ws/transcribe] Transcribe session ended (chunks received: ${chunkCount})`
+        );
         safeSendJson(socket, {
           type: 'status',
           status: 'disconnected',
@@ -71,6 +77,12 @@ export function attachWebSocketServer(httpServer) {
 
     socket.on('message', (data, isBinary) => {
       if (isBinary) {
+        chunkCount += 1;
+        if (chunkCount === 1) {
+          console.log(
+            `[ws/transcribe] First PCM audio chunk received (${data.length} bytes)`
+          );
+        }
         session.pushAudioChunk(data);
         return;
       }

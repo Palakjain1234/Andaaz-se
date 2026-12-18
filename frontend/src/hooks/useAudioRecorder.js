@@ -49,6 +49,7 @@ export function useAudioRecorder() {
   const segmentStartSecondsRef = useRef(0);
   const accumulatedMsRef = useRef(0);
   const segmentUrlsRef = useRef([]);
+  const isStartingRef = useRef(false);
 
   const [status, setStatus] = useState('idle'); // 'idle' | 'requesting' | 'recording' | 'stopped' | 'denied' | 'error' | 'unsupported'
   const [error, setError] = useState(null);
@@ -99,10 +100,15 @@ export function useAudioRecorder() {
       return { started: false, stream: null };
     }
 
+    if (isStartingRef.current) {
+      return { started: false, stream: null };
+    }
+
     if (recorderRef.current && recorderRef.current.state === 'recording') {
       return { started: true, stream: streamRef.current };
     }
 
+    isStartingRef.current = true;
     setStatus('requesting');
     setError(null);
 
@@ -193,6 +199,8 @@ export function useAudioRecorder() {
       setStatus(isPermissionDenied ? 'denied' : 'error');
       setError(getMicErrorMessage(err));
       return { started: false, stream: null };
+    } finally {
+      isStartingRef.current = false;
     }
   }, [clearTimer, isSupported]);
 

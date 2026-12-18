@@ -14,7 +14,9 @@ server.listen(config.port, () => {
   console.log(
     `[server] Transcribe WebSocket endpoint: ws://localhost:${config.port}/ws/transcribe`
   );
-  console.log(`[server] AWS region: ${config.awsRegion}`);
+  console.log(
+    `[server] Resolved AWS Region: ${config.awsRegion} (${config.awsRegionSource})`
+  );
   console.log(
     `[server] Allowed CORS origins: ${config.frontendOrigins.join(', ')}`
   );
