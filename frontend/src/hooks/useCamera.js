@@ -217,6 +217,8 @@ export function useCamera() {
     };
   }, []);
 
+  const getStream = useCallback(() => streamRef.current, []);
+
   return {
     videoRef,
     status,
@@ -226,6 +228,7 @@ export function useCamera() {
     canSwitchCamera: devices.length > 1 && status === 'active',
     isCameraActive: status === 'active',
     isSupported,
+    getStream,
     startCamera,
     stopCamera,
     switchCamera,

@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { AlertCircle, MessageSquareQuote } from 'lucide-react';
+import {
+  detectVaguePhrases,
+  splitTextWithVaguePhrases,
+} from '../utils/vaguePhraseDetector.js';
 
 const STATUS_META = {
   connecting: { label: 'Connecting', className: 'is-connecting' },
@@ -97,16 +101,44 @@ export default function TranscriptPanel({
           <div className="transcript-stream">
             {finalSegments.length > 0 && (
               <ol className="transcript-list" role="list">
-                {finalSegments.map((segment) => (
-                  <li key={segment.id} className="transcript-item">
-                    <span className="transcript-time">
-                      {segment.timestampFormatted}
-                    </span>
-                    <p className="transcript-text" lang="hi">
-                      {segment.text}
-                    </p>
-                  </li>
-                ))}
+                {finalSegments.map((segment) => {
+                  const matches = detectVaguePhrases(segment.text);
+                  const tokens = splitTextWithVaguePhrases(
+                    segment.text,
+                    matches
+                  );
+
+                  return (
+                    <li key={segment.id} className="transcript-item">
+                      <span className="transcript-time">
+                        {segment.timestampFormatted}
+                      </span>
+                      <div className="transcript-item-content">
+                        <p className="transcript-text">
+                          {tokens.map((token, tokenIndex) => {
+                            if (token.type !== 'phrase') {
+                              return (
+                                <span key={`${segment.id}-t-${tokenIndex}`}>
+                                  {token.text}
+                                </span>
+                              );
+                            }
+
+                            return (
+                              <mark
+                                key={`${segment.id}-p-${tokenIndex}`}
+                                className="vague-phrase-mark"
+                                title="Approximate cooking cue — tracked automatically with visual evidence"
+                              >
+                                {token.text}
+                              </mark>
+                            );
+                          })}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
             )}
 

@@ -1,0 +1,756 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config } from '../config/env.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const DEFAULT_DATA_ROOT = path.resolve(__dirname, '../../.local-data');
+const DEFAULT_TMP_ROOT = path.join(DEFAULT_DATA_ROOT, 'tmp');
+const DEFAULT_SESSIONS_ROOT = path.join(DEFAULT_DATA_ROOT, 'sessions');
+const DEFAULT_ABANDONED_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{3,80}$/;
+const SAFE_FRAME_FILENAME_RE = /^[A-Za-z0-9_.-]+\.(jpg|jpeg|png)$/i;
+
+function sanitizeSessionId(sessionId) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId)) {
+    throw new Error(
+      'Invalid session_id. Use 3-80 alphanumeric, hyphen, or underscore characters.'
+    );
+  }
+  return sessionId;
+}
+
+function chunkFileName(sequenceNumber) {
+  return `chunk_${String(sequenceNumber).padStart(6, '0')}.webm`;
+}
+
+function computeMissingSequences(chunksMap, expectedTotal = null) {
+  const seqs = Object.keys(chunksMap)
+    .map((k) => Number.parseInt(k, 10))
+    .filter((n) => Number.isInteger(n) && n >= 0)
+    .sort((a, b) => a - b);
+
+  if (seqs.length === 0) {
+    if (Number.isInteger(expectedTotal) && expectedTotal > 0) {
+      return Array.from({ length: expectedTotal }, (_, i) => i);
+    }
+    return [];
+  }
+
+  const maxSeq =
+    Number.isInteger(expectedTotal) && expectedTotal > 0
+      ? Math.max(expectedTotal - 1, seqs[seqs.length - 1])
+      : seqs[seqs.length - 1];
+
+  const present = new Set(seqs);
+  const missing = [];
+  for (let i = 0; i <= maxSeq; i += 1) {
+    if (!present.has(i)) {
+      missing.push(i);
+    }
+  }
+  return missing;
+}
+
+/**
+ * Manages temporary local video chunk storage under backend/.local-data/tmp/<session_id>/.
+ * Guarantees ordered chunk storage, idempotent duplicate handling, upload status tracking,
+ * incomplete-upload detection, and abandoned session cleanup.
+ */
+export function createVideoSessionStore({
+  tmpRoot = DEFAULT_TMP_ROOT,
+  sessionsRoot = DEFAULT_SESSIONS_ROOT,
+  agentServiceUrl = config.agentServiceUrl,
+  fetchImpl = globalThis.fetch?.bind(globalThis),
+  enableAutoAnalysis = true,
+} = {}) {
+  // Per-session write locks to prevent race conditions when concurrent chunks arrive
+  const sessionLocks = new Map();
+  // Per-session autonomous AI pipeline state (never blocks recording)
+  const analysisState = new Map();
+  const inFlightBackgroundJobs = new Set();
+
+  function getAnalysisEntry(sessionId) {
+    if (!analysisState.has(sessionId)) {
+      analysisState.set(sessionId, {
+        status: 'idle', // 'idle' | 'observing' | 'processing' | 'completed' | 'failed'
+        error: null,
+        observations: [],
+        extracted_frames: [],
+        recipe: null,
+        temp_video_deleted: false,
+        updated_at: null,
+      });
+    }
+    return analysisState.get(sessionId);
+  }
+
+  async function withSessionLock(sessionId, fn) {
+    const prev = sessionLocks.get(sessionId) || Promise.resolve();
+    let release;
+    const next = new Promise((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.then(() => next);
+    sessionLocks.set(sessionId, chained);
+
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (sessionLocks.get(sessionId) === chained) {
+        sessionLocks.delete(sessionId);
+      }
+    }
+  }
+
+  function getSessionDir(sessionId) {
+    const safeId = sanitizeSessionId(sessionId);
+    return path.join(tmpRoot, safeId);
+  }
+
+  function getMetadataPath(sessionId) {
+    return path.join(getSessionDir(sessionId), 'metadata.json');
+  }
+
+  async function readMetadata(sessionId) {
+    const metaPath = getMetadataPath(sessionId);
+    try {
+      const raw = await fsp.readFile(metaPath, 'utf8');
+      return JSON.parse(raw);
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+      throw err;
+    }
+  }
+
+  async function writeMetadata(sessionId, metadata) {
+    const sessionDir = getSessionDir(sessionId);
+    await fsp.mkdir(path.join(sessionDir, 'chunks'), { recursive: true });
+    const metaPath = getMetadataPath(sessionId);
+    const tmpPath = `${metaPath}.tmp`;
+    await fsp.writeFile(tmpPath, JSON.stringify(metadata, null, 2), 'utf8');
+    await fsp.rename(tmpPath, metaPath);
+  }
+
+  async function initSession({
+    sessionId,
+    recipeName = '',
+    cookName = '',
+    mimeType = 'video/webm',
+  }) {
+    const safeId = sanitizeSessionId(sessionId);
+
+    return withSessionLock(safeId, async () => {
+      const existing = await readMetadata(safeId);
+      if (existing) {
+        return existing;
+      }
+
+      const now = new Date().toISOString();
+      const metadata = {
+        session_id: safeId,
+        recipe_name: recipeName,
+        cook_name: cookName,
+        mime_type: mimeType,
+        status: 'recording',
+        created_at: now,
+        updated_at: now,
+        expected_total_chunks: null,
+        chunks: {},
+        ordered_chunk_count: 0,
+        missing_sequences: [],
+        assembled_video_path: null,
+        transcript_segments: [],
+      };
+
+      await writeMetadata(safeId, metadata);
+      return metadata;
+    });
+  }
+
+  async function saveChunk({
+    sessionId,
+    sequenceNumber,
+    startTimestamp,
+    endTimestamp,
+    mimeType = 'video/webm',
+    buffer,
+  }) {
+    const safeId = sanitizeSessionId(sessionId);
+    if (!Number.isInteger(sequenceNumber) || sequenceNumber < 0) {
+      throw new Error('sequence_number must be a non-negative integer.');
+    }
+    if (!Number.isFinite(startTimestamp) || startTimestamp < 0) {
+      throw new Error('start_timestamp must be a non-negative number.');
+    }
+    if (!Number.isFinite(endTimestamp) || endTimestamp < startTimestamp) {
+      throw new Error('end_timestamp must be >= start_timestamp.');
+    }
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new Error('Chunk video data must be a non-empty binary payload.');
+    }
+
+    return withSessionLock(safeId, async () => {
+      let metadata = await readMetadata(safeId);
+      const now = new Date().toISOString();
+
+      if (!metadata) {
+        metadata = {
+          session_id: safeId,
+          recipe_name: '',
+          cook_name: '',
+          mime_type: mimeType,
+          status: 'recording',
+          created_at: now,
+          updated_at: now,
+          expected_total_chunks: null,
+          chunks: {},
+          ordered_chunk_count: 0,
+          missing_sequences: [],
+          assembled_video_path: null,
+          transcript_segments: [],
+        };
+      }
+
+      const seqKey = String(sequenceNumber);
+      if (metadata.chunks[seqKey]) {
+        // Idempotent duplicate handling: acknowledge without overwriting or duplicating
+        return {
+          acknowledged: true,
+          duplicate: true,
+          session_id: safeId,
+          sequence_number: sequenceNumber,
+          received_count: Object.keys(metadata.chunks).length,
+          missing_sequences: metadata.missing_sequences,
+        };
+      }
+
+      const chunksDir = path.join(getSessionDir(safeId), 'chunks');
+      await fsp.mkdir(chunksDir, { recursive: true });
+
+      const filename = chunkFileName(sequenceNumber);
+      const chunkPath = path.join(chunksDir, filename);
+      const tmpChunkPath = `${chunkPath}.part`;
+
+      // Atomic write prevents partial/corrupted chunk files on disk
+      await fsp.writeFile(tmpChunkPath, buffer);
+      await fsp.rename(tmpChunkPath, chunkPath);
+
+      metadata.chunks[seqKey] = {
+        sequence_number: sequenceNumber,
+        start_timestamp: startTimestamp,
+        end_timestamp: endTimestamp,
+        size_bytes: buffer.length,
+        filename,
+        relative_path: path.join('chunks', filename),
+        received_at: now,
+      };
+      metadata.updated_at = now;
+      if (mimeType && !metadata.mime_type) {
+        metadata.mime_type = mimeType;
+      }
+      metadata.ordered_chunk_count = Object.keys(metadata.chunks).length;
+      metadata.missing_sequences = computeMissingSequences(
+        metadata.chunks,
+        metadata.expected_total_chunks
+      );
+
+      await writeMetadata(safeId, metadata);
+
+      return {
+        acknowledged: true,
+        duplicate: false,
+        session_id: safeId,
+        sequence_number: sequenceNumber,
+        size_bytes: buffer.length,
+        received_count: metadata.ordered_chunk_count,
+        missing_sequences: metadata.missing_sequences,
+      };
+    });
+  }
+
+  async function assembleOrderedVideo(sessionId, metadata) {
+    const orderedChunks = Object.values(metadata.chunks).sort(
+      (a, b) => a.sequence_number - b.sequence_number
+    );
+    if (orderedChunks.length === 0) return null;
+
+    const sessionDir = getSessionDir(sessionId);
+    const assembledPath = path.join(sessionDir, 'assembled.webm');
+    const tmpAssembledPath = `${assembledPath}.part`;
+
+    const writeStream = fs.createWriteStream(tmpAssembledPath);
+    try {
+      for (const chunk of orderedChunks) {
+        const chunkPath = path.join(sessionDir, chunk.relative_path);
+        const data = await fsp.readFile(chunkPath);
+        await new Promise((resolve, reject) => {
+          writeStream.write(data, (err) => (err ? reject(err) : resolve()));
+        });
+      }
+      await new Promise((resolve, reject) => {
+        writeStream.end((err) => (err ? reject(err) : resolve()));
+      });
+      await fsp.rename(tmpAssembledPath, assembledPath);
+      return assembledPath;
+    } catch (err) {
+      writeStream.destroy();
+      await fsp.rm(tmpAssembledPath, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  async function finalizeSession({
+    sessionId,
+    expectedTotalChunks = null,
+    transcriptSegments = null,
+  }) {
+    const safeId = sanitizeSessionId(sessionId);
+
+    return withSessionLock(safeId, async () => {
+      const metadata = await readMetadata(safeId);
+      if (!metadata) {
+        return null;
+      }
+
+      if (Number.isInteger(expectedTotalChunks) && expectedTotalChunks >= 0) {
+        metadata.expected_total_chunks = expectedTotalChunks;
+      }
+      if (Array.isArray(transcriptSegments)) {
+        metadata.transcript_segments = transcriptSegments;
+      }
+
+      const missing = computeMissingSequences(
+        metadata.chunks,
+        metadata.expected_total_chunks
+      );
+      metadata.missing_sequences = missing;
+      metadata.ordered_chunk_count = Object.keys(metadata.chunks).length;
+
+      if (missing.length === 0 && metadata.ordered_chunk_count > 0) {
+        const assembledPath = await assembleOrderedVideo(safeId, metadata);
+        metadata.assembled_video_path = assembledPath;
+        metadata.status = 'finalized';
+      } else {
+        // Do not silently corrupt assembled video if chunks are missing
+        metadata.assembled_video_path = null;
+        metadata.status =
+          metadata.ordered_chunk_count === 0 ? 'empty' : 'incomplete';
+      }
+
+      metadata.updated_at = new Date().toISOString();
+      await writeMetadata(safeId, metadata);
+      return metadata;
+    });
+  }
+
+  async function getSession(sessionId) {
+    const safeId = sanitizeSessionId(sessionId);
+    const metadata = await readMetadata(safeId);
+    if (!metadata) return null;
+
+    const orderedChunks = Object.values(metadata.chunks).sort(
+      (a, b) => a.sequence_number - b.sequence_number
+    );
+    return {
+      ...metadata,
+      ordered_chunks: orderedChunks,
+    };
+  }
+
+  async function cleanupAbandonedSessions({
+    maxAgeMs = DEFAULT_ABANDONED_MAX_AGE_MS,
+    nowMs = Date.now(),
+  } = {}) {
+    const removed = [];
+    let entries;
+    try {
+      entries = await fsp.readdir(tmpRoot, { withFileTypes: true });
+    } catch (err) {
+      if (err?.code === 'ENOENT') return removed;
+      throw err;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dirPath = path.join(tmpRoot, entry.name);
+      const metaPath = path.join(dirPath, 'metadata.json');
+
+      let lastTouchedMs = 0;
+      try {
+        const raw = await fsp.readFile(metaPath, 'utf8');
+        const meta = JSON.parse(raw);
+        lastTouchedMs = Date.parse(meta.updated_at || meta.created_at || '');
+      } catch {
+        const stat = await fsp.stat(dirPath);
+        lastTouchedMs = stat.mtimeMs;
+      }
+
+      if (!Number.isFinite(lastTouchedMs) || nowMs - lastTouchedMs >= maxAgeMs) {
+        await fsp.rm(dirPath, { recursive: true, force: true });
+        removed.push(entry.name);
+      }
+    }
+
+    return removed;
+  }
+
+  async function appendTranscriptSegment(sessionId, segment) {
+    const safeId = sanitizeSessionId(sessionId);
+    if (!segment || !segment.text) return null;
+
+    return withSessionLock(safeId, async () => {
+      let metadata = await readMetadata(safeId);
+      const now = new Date().toISOString();
+
+      if (!metadata) {
+        metadata = {
+          session_id: safeId,
+          recipe_name: '',
+          cook_name: '',
+          mime_type: 'video/webm',
+          status: 'recording',
+          created_at: now,
+          updated_at: now,
+          expected_total_chunks: null,
+          chunks: {},
+          ordered_chunk_count: 0,
+          missing_sequences: [],
+          assembled_video_path: null,
+          transcript_segments: [],
+          audio_clips: [],
+        };
+      }
+
+      if (!Array.isArray(metadata.transcript_segments)) {
+        metadata.transcript_segments = [];
+      }
+
+      const segId =
+        segment.id ||
+        segment.resultId ||
+        `seg-${Date.now()}-${metadata.transcript_segments.length + 1}`;
+
+      const exists = metadata.transcript_segments.some((s) => s.id === segId);
+      if (!exists) {
+        metadata.transcript_segments.push({
+          id: segId,
+          text: segment.text,
+          startTime: segment.startTime ?? null,
+          endTime: segment.endTime ?? null,
+          timestampSeconds:
+            segment.timestampSeconds ??
+            (typeof segment.startTime === 'number'
+              ? Math.floor(segment.startTime)
+              : 0),
+          timestampFormatted: segment.timestampFormatted ?? null,
+          received_at: now,
+        });
+        metadata.updated_at = now;
+        await writeMetadata(safeId, metadata);
+      }
+
+      return metadata;
+    });
+  }
+
+  async function saveAudioClip({
+    sessionId,
+    clipIndex = 0,
+    mimeType = 'audio/webm',
+    buffer,
+  }) {
+    const safeId = sanitizeSessionId(sessionId);
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new Error('Audio clip payload must be non-empty.');
+    }
+
+    return withSessionLock(safeId, async () => {
+      let metadata = await readMetadata(safeId);
+      const now = new Date().toISOString();
+      if (!metadata) {
+        metadata = {
+          session_id: safeId,
+          recipe_name: '',
+          cook_name: '',
+          mime_type: 'video/webm',
+          status: 'recording',
+          created_at: now,
+          updated_at: now,
+          expected_total_chunks: null,
+          chunks: {},
+          ordered_chunk_count: 0,
+          missing_sequences: [],
+          assembled_video_path: null,
+          transcript_segments: [],
+          audio_clips: [],
+        };
+      }
+
+      const ext = mimeType.includes('mp4')
+        ? 'm4a'
+        : mimeType.includes('ogg')
+          ? 'ogg'
+          : 'webm';
+      const audioDir = path.join(sessionsRoot, safeId, 'audio');
+      await fsp.mkdir(audioDir, { recursive: true });
+      const filename = `clip_${String(clipIndex).padStart(4, '0')}.${ext}`;
+      const filePath = path.join(audioDir, filename);
+      await fsp.writeFile(filePath, buffer);
+
+      if (!Array.isArray(metadata.audio_clips)) {
+        metadata.audio_clips = [];
+      }
+      metadata.audio_clips.push({
+        clip_index: clipIndex,
+        filename,
+        mime_type: mimeType,
+        size_bytes: buffer.length,
+        saved_at: now,
+      });
+      metadata.updated_at = now;
+      await writeMetadata(safeId, metadata);
+
+      return { saved: true, session_id: safeId, filename, size_bytes: buffer.length };
+    });
+  }
+
+  function triggerBackgroundObservations(sessionId) {
+    if (!enableAutoAnalysis || !fetchImpl) return;
+    const safeId = sanitizeSessionId(sessionId);
+    if (inFlightBackgroundJobs.has(safeId)) return;
+
+    const entry = getAnalysisEntry(safeId);
+    if (entry.status === 'processing' || entry.status === 'completed') return;
+
+    inFlightBackgroundJobs.add(safeId);
+    entry.status = 'observing';
+
+    (async () => {
+      try {
+        const meta = await readMetadata(safeId);
+        if (!meta || Object.keys(meta.chunks || {}).length === 0) return;
+
+        const url = `${agentServiceUrl.replace(/\/$/, '')}/v1/sessions/${encodeURIComponent(
+          safeId
+        )}/process-observations`;
+
+        const res = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recipe_name: meta.recipe_name || '',
+            cook_name: meta.cook_name || 'Dadi',
+            transcript_segments: meta.transcript_segments || [],
+            max_moment_groups: 6,
+          }),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          entry.observations = data.observations || [];
+          entry.extracted_frames = data.extracted_frames || [];
+          entry.error = null;
+          entry.updated_at = new Date().toISOString();
+        }
+      } catch (err) {
+        // Non-fatal: live recording continues uninterrupted even if agent-service is busy/offline
+        console.warn(
+          `[autonomous] Background observation skipped for ${safeId}:`,
+          err?.message || err
+        );
+      } finally {
+        if (entry.status === 'observing') {
+          entry.status = 'idle';
+        }
+        inFlightBackgroundJobs.delete(safeId);
+      }
+    })();
+  }
+
+  /**
+   * Strict verification gate before deleting temporary full video files.
+   * Deletes backend/.local-data/tmp/<sessionId>/ ONLY when permanent session.json
+   * (with Hindi & English recipe) and every referenced evidence frame JPEG are
+   * verified on disk. Never deletes unprocessed evidence.
+   */
+  async function verifyAndCleanupTempVideo(sessionId) {
+    const safeId = sanitizeSessionId(sessionId);
+    const sessionDir = path.join(sessionsRoot, safeId);
+    const sessionJsonPath = path.join(sessionDir, 'session.json');
+
+    let persisted;
+    try {
+      const raw = await fsp.readFile(sessionJsonPath, 'utf8');
+      persisted = JSON.parse(raw);
+    } catch {
+      return { deleted: false, reason: 'session_json_missing_or_invalid' };
+    }
+
+    const hasRecipe =
+      Boolean(persisted?.recipe?.hindi) && Boolean(persisted?.recipe?.english);
+    if (!hasRecipe) {
+      return { deleted: false, reason: 'bilingual_recipe_incomplete' };
+    }
+
+    // Verify every referenced evidence frame JPEG exists and is non-empty
+    const framesDir = path.join(sessionDir, 'frames');
+    const referencedFilenames = new Set();
+    for (const obs of persisted.observations || []) {
+      for (const ef of obs.evidence_frames || []) {
+        if (ef?.filename) referencedFilenames.add(ef.filename);
+      }
+    }
+    for (const fname of referencedFilenames) {
+      try {
+        const stat = await fsp.stat(path.join(framesDir, fname));
+        if (!stat.isFile() || stat.size === 0) {
+          return { deleted: false, reason: `empty_evidence_frame:${fname}` };
+        }
+      } catch {
+        return { deleted: false, reason: `missing_evidence_frame:${fname}` };
+      }
+    }
+
+    // All permanent outputs verified — safe to delete temporary full video directory
+    const tmpDir = getSessionDir(safeId);
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+
+    persisted.temp_video_deleted = true;
+    persisted.temp_video_deleted_at = new Date().toISOString();
+    const tmpWrite = `${sessionJsonPath}.tmp`;
+    await fsp.writeFile(tmpWrite, JSON.stringify(persisted, null, 2), 'utf8');
+    await fsp.rename(tmpWrite, sessionJsonPath);
+
+    return { deleted: true, reason: 'verified_and_deleted' };
+  }
+
+  function triggerFinalRecipeGeneration(sessionId) {
+    if (!enableAutoAnalysis || !fetchImpl) return;
+    const safeId = sanitizeSessionId(sessionId);
+    const entry = getAnalysisEntry(safeId);
+    entry.status = 'processing';
+    entry.error = null;
+
+    (async () => {
+      try {
+        const meta = await readMetadata(safeId);
+        const url = `${agentServiceUrl.replace(/\/$/, '')}/v1/sessions/${encodeURIComponent(
+          safeId
+        )}/finalize-recipe`;
+
+        const res = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recipe_name: meta?.recipe_name || '',
+            cook_name: meta?.cook_name || 'Dadi',
+            transcript_segments: meta?.transcript_segments || [],
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(
+            data?.detail || `Agent service returned HTTP ${res.status}`
+          );
+        }
+
+        entry.observations = data.observations || entry.observations;
+        entry.extracted_frames = data.extracted_frames || entry.extracted_frames;
+        entry.recipe = data.recipe || null;
+        entry.status = 'completed';
+        entry.error = null;
+
+        // Only delete temporary full video after verifying permanent outputs on disk
+        const cleanup = await verifyAndCleanupTempVideo(safeId);
+        entry.temp_video_deleted = cleanup.deleted;
+        entry.updated_at = new Date().toISOString();
+      } catch (err) {
+        entry.status = 'failed';
+        entry.temp_video_deleted = false;
+        entry.error =
+          err?.message || 'Autonomous recipe generation could not complete.';
+        entry.updated_at = new Date().toISOString();
+      }
+    })();
+  }
+
+  async function getSessionResults(sessionId) {
+    const safeId = sanitizeSessionId(sessionId);
+    const entry = getAnalysisEntry(safeId);
+    const meta = await readMetadata(safeId);
+
+    // Hydrate from persisted session.json / observations.json if memory state is empty
+    const sessionDir = path.join(sessionsRoot, safeId);
+    let persisted = null;
+    for (const fname of ['session.json', 'observations.json']) {
+      try {
+        const raw = await fsp.readFile(path.join(sessionDir, fname), 'utf8');
+        persisted = JSON.parse(raw);
+        break;
+      } catch {
+        // Not written yet
+      }
+    }
+
+    const observations =
+      entry.observations.length > 0
+        ? entry.observations
+        : persisted?.observations || [];
+    const extractedFrames =
+      entry.extracted_frames.length > 0
+        ? entry.extracted_frames
+        : persisted?.extracted_frames || [];
+    const recipe = entry.recipe || persisted?.recipe || null;
+
+    return {
+      session_id: safeId,
+      session_status: meta?.status || (recipe ? 'finalized' : 'unknown'),
+      analysis_status:
+        recipe && entry.status === 'idle' ? 'completed' : entry.status,
+      analysis_error: entry.error,
+      temp_video_deleted:
+        entry.temp_video_deleted || Boolean(persisted?.temp_video_deleted),
+      observations,
+      extracted_frames: extractedFrames,
+      recipe,
+      transcript_segments:
+        meta?.transcript_segments || persisted?.original_transcripts || [],
+      audio_clips: meta?.audio_clips || [],
+      updated_at: entry.updated_at || persisted?.completed_at || persisted?.updated_at || null,
+    };
+  }
+
+  function getSessionFramePath(sessionId, filename) {
+    const safeId = sanitizeSessionId(sessionId);
+    if (!SAFE_FRAME_FILENAME_RE.test(filename || '')) {
+      throw new Error('Invalid frame filename.');
+    }
+    return path.join(sessionsRoot, safeId, 'frames', filename);
+  }
+
+  return {
+    tmpRoot,
+    sessionsRoot,
+    initSession,
+    saveChunk,
+    appendTranscriptSegment,
+    saveAudioClip,
+    finalizeSession,
+    getSession,
+    getSessionResults,
+    getSessionFramePath,
+    triggerBackgroundObservations,
+    triggerFinalRecipeGeneration,
+    verifyAndCleanupTempVideo,
+    cleanupAbandonedSessions,
+  };
+}
+
+export const defaultVideoSessionStore = createVideoSessionStore();

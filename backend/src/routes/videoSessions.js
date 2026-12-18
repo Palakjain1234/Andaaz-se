@@ -1,0 +1,201 @@
+import express from 'express';
+import { defaultVideoSessionStore } from '../services/videoSessionService.js';
+
+export function createVideoSessionsRouter(store = defaultVideoSessionStore) {
+  const router = express.Router();
+
+  // Initialize a temporary local video recording session
+  router.post('/', async (req, res) => {
+    try {
+      const { session_id, recipe_name, cook_name, mime_type } = req.body || {};
+      const sessionId =
+        session_id || `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const metadata = await store.initSession({
+        sessionId,
+        recipeName: recipe_name || '',
+        cookName: cook_name || '',
+        mimeType: mime_type || 'video/webm',
+      });
+
+      res.status(201).json(metadata);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not create video session.' });
+    }
+  });
+
+  // Upload a single sequenced video chunk (raw binary body + metadata headers/query)
+  router.post(
+    '/:sessionId/chunks',
+    express.raw({ type: '*/*', limit: '25mb' }),
+    async (req, res) => {
+      try {
+        const { sessionId } = req.params;
+        const seqRaw =
+          req.headers['x-sequence-number'] ?? req.query.sequence_number;
+        const startRaw =
+          req.headers['x-start-timestamp'] ?? req.query.start_timestamp;
+        const endRaw =
+          req.headers['x-end-timestamp'] ?? req.query.end_timestamp;
+        const mimeType = String(
+          req.headers['x-mime-type'] ||
+            req.headers['content-type'] ||
+            'video/webm'
+        );
+
+        const sequenceNumber = Number.parseInt(String(seqRaw ?? ''), 10);
+        const startTimestamp = Number.parseFloat(String(startRaw ?? ''));
+        const endTimestamp = Number.parseFloat(String(endRaw ?? ''));
+
+        const ack = await store.saveChunk({
+          sessionId,
+          sequenceNumber,
+          startTimestamp,
+          endTimestamp,
+          mimeType,
+          buffer: req.body,
+        });
+
+        // Automatically trigger non-blocking background frame extraction + Qwen3-VL
+        // observations every 3 contiguous chunks without delaying the chunk ACK.
+        if (
+          !ack.duplicate &&
+          ack.missing_sequences.length === 0 &&
+          ack.received_count >= 2 &&
+          ack.received_count % 3 === 0
+        ) {
+          store.triggerBackgroundObservations(sessionId);
+        }
+
+        res.status(ack.duplicate ? 200 : 201).json(ack);
+      } catch (err) {
+        res.status(400).json({
+          acknowledged: false,
+          error: err.message || 'Invalid video chunk upload.',
+        });
+      }
+    }
+  );
+
+  // Preserve original recorded audio clip as session evidence
+  router.post(
+    '/:sessionId/audio',
+    express.raw({ type: '*/*', limit: '50mb' }),
+    async (req, res) => {
+      try {
+        const { sessionId } = req.params;
+        const clipIndex = Number.parseInt(
+          String(req.headers['x-clip-index'] ?? req.query.clip_index ?? '0'),
+          10
+        );
+        const mimeType = String(
+          req.headers['x-mime-type'] ||
+            req.headers['content-type'] ||
+            'audio/webm'
+        );
+
+        const saved = await store.saveAudioClip({
+          sessionId,
+          clipIndex: Number.isNaN(clipIndex) ? 0 : clipIndex,
+          mimeType,
+          buffer: req.body,
+        });
+        res.status(201).json(saved);
+      } catch (err) {
+        res.status(400).json({
+          saved: false,
+          error: err.message || 'Could not save audio clip.',
+        });
+      }
+    }
+  );
+
+  // Finalize session, assemble ordered video, and automatically launch bilingual recipe generation
+  router.post('/:sessionId/finalize', async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const { expected_total_chunks, transcript_segments } = req.body || {};
+
+      let result = await store.finalizeSession({
+        sessionId,
+        expectedTotalChunks:
+          expected_total_chunks !== undefined && expected_total_chunks !== null
+            ? Number.parseInt(String(expected_total_chunks), 10)
+            : null,
+        transcriptSegments: Array.isArray(transcript_segments)
+          ? transcript_segments
+          : null,
+      });
+
+      if (!result && Array.isArray(transcript_segments) && transcript_segments.length > 0) {
+        // Support audio-only sessions where no video chunks were uploaded
+        await store.initSession({ sessionId });
+        result = await store.finalizeSession({
+          sessionId,
+          expectedTotalChunks: 0,
+          transcriptSegments: transcript_segments,
+        });
+      }
+
+      if (!result) {
+        res.status(404).json({ error: 'Video session not found.' });
+        return;
+      }
+
+      // Automatically trigger final autonomous observations + Hindi/English recipe generation
+      store.triggerFinalRecipeGeneration(sessionId);
+
+      res.status(200).json({
+        ...result,
+        analysis_status: 'processing',
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not finalize session.' });
+    }
+  });
+
+  // Poll autonomous observations, extracted frame metadata, and generated bilingual recipe
+  router.get('/:sessionId/results', async (req, res) => {
+    try {
+      const results = await store.getSessionResults(req.params.sessionId);
+      res.status(200).json(results);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Invalid session ID.' });
+    }
+  });
+
+  // Serve extracted compressed evidence frame JPEGs
+  router.get('/:sessionId/frames/:filename', (req, res) => {
+    try {
+      const framePath = store.getSessionFramePath(
+        req.params.sessionId,
+        req.params.filename
+      );
+      res.sendFile(framePath, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).json({ error: 'Frame not found.' });
+        }
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Invalid frame request.' });
+    }
+  });
+
+  // Get session metadata and upload status
+  router.get('/:sessionId', async (req, res) => {
+    try {
+      const session = await store.getSession(req.params.sessionId);
+      if (!session) {
+        res.status(404).json({ error: 'Video session not found.' });
+        return;
+      }
+      res.status(200).json(session);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Invalid session ID.' });
+    }
+  });
+
+  return router;
+}
+
+export default createVideoSessionsRouter();

@@ -3,27 +3,69 @@ import { ChefHat, CheckCircle2, Sparkles, UtensilsCrossed } from 'lucide-react';
 import CameraPreview from '../components/CameraPreview.jsx';
 import AudioRecorder from '../components/AudioRecorder.jsx';
 import TranscriptPanel from '../components/TranscriptPanel.jsx';
-import PhotoTimeline from '../components/PhotoTimeline.jsx';
+import AutonomousTimeline from '../components/AutonomousTimeline.jsx';
+import RecipeView from '../components/RecipeView.jsx';
 import CookingControls from '../components/CookingControls.jsx';
 import { useCamera } from '../hooks/useCamera.js';
 import { useAudioRecorder } from '../hooks/useAudioRecorder.js';
 import { useLiveTranscription } from '../hooks/useLiveTranscription.js';
+import { useVideoRecorder } from '../hooks/useVideoRecorder.js';
 import { formatTimestamp } from '../utils/formatTime.js';
 
+const DEFAULT_API_BASE_URL = 'http://localhost:4000';
+
+function createSessionId() {
+  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export default function CookingSession() {
+  const [sessionId, setSessionId] = useState(createSessionId);
   const [recipeName, setRecipeName] = useState('Gajar ka Halwa');
   const [cookName, setCookName] = useState('Dadi');
   const [isSessionFinished, setIsSessionFinished] = useState(false);
-  const [photos, setPhotos] = useState([]);
-  const [shutterActive, setShutterActive] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [observations, setObservations] = useState([]);
+  const [recipe, setRecipe] = useState(null);
+  const [analysisStatus, setAnalysisStatus] = useState('idle'); // 'idle' | 'observing' | 'processing' | 'completed' | 'failed'
+  const [analysisError, setAnalysisError] = useState(null);
 
-  const shutterTimerRef = useRef(null);
   const hasAttemptedAutoCameraRef = useRef(false);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
+  const apiBaseUrl =
+    import.meta.env.VITE_BACKEND_URL?.trim() || DEFAULT_API_BASE_URL;
+
+  const handleAudioClipSaved = useCallback(
+    (clip) => {
+      const currentSessionId = sessionIdRef.current;
+      if (!currentSessionId || !clip?.blob) return;
+
+      // Automatically preserve original recorded audio on backend as evidence
+      fetch(
+        `${apiBaseUrl.replace(/\/$/, '')}/api/video-sessions/${encodeURIComponent(
+          currentSessionId
+        )}/audio`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': clip.mimeType || 'audio/webm',
+            'x-clip-index': String(clip.clipIndex ?? 0),
+            'x-mime-type': clip.mimeType || 'audio/webm',
+          },
+          body: clip.blob,
+        }
+      ).catch(() => {
+        // Non-fatal: clip remains available locally in browser memory
+      });
+    },
+    [apiBaseUrl]
+  );
 
   const camera = useCamera();
-  const audio = useAudioRecorder();
+  const audio = useAudioRecorder({ onClipSaved: handleAudioClipSaved });
   const transcription = useLiveTranscription();
+  const videoRecorder = useVideoRecorder();
 
   const announce = useCallback((message) => {
     setLiveAnnouncement('');
@@ -40,114 +82,136 @@ export default function CookingSession() {
     }
   }, [camera.startCamera]);
 
+  // Automatically poll backend for live autonomous observations & final bilingual recipe
   useEffect(() => {
-    return () => {
-      if (shutterTimerRef.current) {
-        clearTimeout(shutterTimerRef.current);
+    const shouldPoll =
+      audio.isRecording ||
+      (isSessionFinished &&
+        (analysisStatus === 'processing' || analysisStatus === 'observing'));
+    if (!shouldPoll) return undefined;
+
+    let cancelled = false;
+    const pollIntervalMs = isSessionFinished ? 2500 : 6000;
+
+    const pollResults = async () => {
+      try {
+        const res = await fetch(
+          `${apiBaseUrl.replace(/\/$/, '')}/api/video-sessions/${encodeURIComponent(
+            sessionId
+          )}/results`
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (Array.isArray(data.observations)) {
+          setObservations(data.observations);
+        }
+        if (data.recipe) {
+          setRecipe(data.recipe);
+        }
+        if (data.analysis_status) {
+          setAnalysisStatus(data.analysis_status);
+        }
+        if (data.analysis_error) {
+          setAnalysisError(data.analysis_error);
+        }
+      } catch {
+        // Non-fatal: never interrupt live cooking session
       }
     };
-  }, []);
 
-  const handleStartRecording = useCallback(async () => {
+    pollResults();
+    const timer = setInterval(pollResults, pollIntervalMs);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [analysisStatus, apiBaseUrl, audio.isRecording, isSessionFinished, sessionId]);
+
+  const handleStartSession = useCallback(async () => {
+    // Ensure camera is active as part of unified session setup
+    if (!camera.isCameraActive) {
+      await camera.startCamera();
+    }
+
     const { started, stream } = await audio.startRecording();
     if (started) {
-      announce('Audio recording started.');
+      announce(
+        'Cooking session started. Audio, video, transcription, and visual observations are running automatically.'
+      );
       if (stream) {
         transcription.startTranscription(
           stream,
-          audio.getCurrentTimestampSeconds
+          audio.getCurrentTimestampSeconds,
+          sessionId
         );
       }
+      const cameraStream = camera.getStream();
+      if (cameraStream) {
+        videoRecorder.startVideoRecording({
+          sessionId,
+          cameraStream,
+          getTimestampSeconds: audio.getCurrentTimestampSeconds,
+          recipeName,
+          cookName,
+        });
+      }
     }
-  }, [announce, audio, transcription]);
+  }, [
+    announce,
+    audio,
+    camera,
+    cookName,
+    recipeName,
+    sessionId,
+    transcription,
+    videoRecorder,
+  ]);
 
-  const handleStopRecording = useCallback(() => {
-    transcription.stopTranscription();
-    audio.stopRecording();
-    announce('Audio recording paused.');
-  }, [announce, audio, transcription]);
+  const handleFinishSession = useCallback(async () => {
+    setIsSessionFinished(true);
+    setAnalysisStatus('processing');
+    setAnalysisError(null);
 
-  const handleCaptureStage = useCallback(async () => {
-    if (!camera.isCameraActive || isSessionFinished) return;
-
-    const captured = await camera.capturePhoto(0.88);
-    if (!captured) return;
-
-    const timestampSeconds = audio.getCurrentTimestampSeconds();
-    const timestampFormatted = formatTimestamp(timestampSeconds);
-
-    const newPhoto = {
-      id: `stage-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      dataUrl: captured.dataUrl,
-      blob: captured.blob,
-      mimeType: captured.mimeType,
-      width: captured.width,
-      height: captured.height,
-      timestampSeconds,
-      timestampFormatted,
-      description: '',
-      capturedAt: new Date().toISOString(),
-    };
-
-    setPhotos((prev) => [...prev, newPhoto]);
-
-    setShutterActive(true);
-    if (shutterTimerRef.current) {
-      clearTimeout(shutterTimerRef.current);
-    }
-    shutterTimerRef.current = setTimeout(() => {
-      setShutterActive(false);
-    }, 180);
-
-    announce(`Captured cooking stage at ${timestampFormatted}.`);
-  }, [announce, audio, camera, isSessionFinished]);
-
-  const handleUpdatePhotoDescription = useCallback((photoId, nextDescription) => {
-    setPhotos((prev) =>
-      prev.map((photo) =>
-        photo.id === photoId
-          ? { ...photo, description: nextDescription }
-          : photo
-      )
-    );
-  }, []);
-
-  const handleDeletePhoto = useCallback(
-    (photoId) => {
-      setPhotos((prev) => prev.filter((photo) => photo.id !== photoId));
-      announce('Removed cooking stage photo.');
-    },
-    [announce]
-  );
-
-  const handleFinishSession = useCallback(() => {
     transcription.stopTranscription();
     audio.finishAndRelease();
     camera.stopCamera();
-    setIsSessionFinished(true);
+
     announce(
-      'Cooking session finished. Camera and microphone have been turned off.'
+      'Cooking session finished. Automatically generating Hindi and English recipe from your recording.'
     );
-  }, [announce, audio, camera, transcription]);
+
+    const finalized = await videoRecorder.finalizeVideoSession(
+      transcription.finalSegments,
+      sessionId
+    );
+    if (!finalized) {
+      setAnalysisStatus('idle');
+    }
+  }, [announce, audio, camera, sessionId, transcription, videoRecorder]);
 
   const handleStartNewSession = useCallback(() => {
+    videoRecorder.resetVideoRecording();
     transcription.resetTranscription();
     audio.resetRecording();
-    setPhotos([]);
+    setSessionId(createSessionId());
+    setObservations([]);
+    setRecipe(null);
+    setAnalysisStatus('idle');
+    setAnalysisError(null);
     setIsSessionFinished(false);
     camera.startCamera();
     announce('Started a new cooking session.');
-  }, [announce, audio, camera, transcription]);
+  }, [announce, audio, camera, transcription, videoRecorder]);
 
   const sessionStatus = isSessionFinished
     ? { label: 'Session Finished', tone: 'finished' }
     : audio.isRecording
-      ? { label: 'Recording Live', tone: 'recording' }
-      : audio.elapsedSeconds > 0
-        ? { label: 'Recording Paused', tone: 'paused' }
-        : camera.isCameraActive
-          ? { label: 'Ready to Record', tone: 'ready' }
-          : { label: 'Setting Up Kitchen', tone: 'idle' };
+      ? { label: 'Autonomous Recording Live', tone: 'recording' }
+      : camera.isCameraActive
+        ? { label: 'Ready to Start', tone: 'ready' }
+        : { label: 'Setting Up Kitchen', tone: 'idle' };
 
   return (
     <main className="session-main">
@@ -163,7 +227,7 @@ export default function CookingSession() {
               Cooking Session
             </h1>
             <p className="page-subtitle">
-              Record spoken instructions and capture visual stages as the dish comes together.
+              Hands-free autonomous documentation — start once and cook naturally while audio, video, observations, and bilingual recipes are captured automatically.
             </p>
           </div>
 
@@ -189,7 +253,7 @@ export default function CookingSession() {
               value={recipeName}
               onChange={(e) => setRecipeName(e.target.value)}
               placeholder="e.g., Gajar ka Halwa"
-              disabled={isSessionFinished}
+              disabled={isSessionFinished || audio.isRecording}
             />
           </div>
 
@@ -205,7 +269,7 @@ export default function CookingSession() {
               value={cookName}
               onChange={(e) => setCookName(e.target.value)}
               placeholder="e.g., Dadi"
-              disabled={isSessionFinished}
+              disabled={isSessionFinished || audio.isRecording}
             />
           </div>
         </div>
@@ -220,26 +284,40 @@ export default function CookingSession() {
             </div>
             <div>
               <h2 id="summary-heading" className="summary-title">
-                Saved locally: {recipeName.trim() || 'Untitled Recipe'} by{' '}
+                Session Recorded: {recipeName.trim() || 'Untitled Recipe'} by{' '}
                 {cookName.trim() || 'Family Cook'}
               </h2>
               <p className="summary-meta">
-                Recorded {formatTimestamp(audio.elapsedSeconds)} of audio (
-                {audio.segments.length}{' '}
-                {audio.segments.length === 1 ? 'clip' : 'clips'}) and captured{' '}
-                {photos.length}{' '}
-                {photos.length === 1 ? 'cooking stage' : 'cooking stages'}. You
-                can still review or add notes to your photos below.
+                Recorded {formatTimestamp(audio.elapsedSeconds)} of continuous
+                audio &amp; video ({videoRecorder.uploadStats.uploadedCount}{' '}
+                video chunks uploaded, {observations.length} autonomous
+                observations). Original audio, video, and verbatim transcripts
+                are preserved as evidence.
               </p>
             </div>
           </div>
           <div className="summary-future-note">
             <Sparkles size={15} aria-hidden="true" />
             <span>
-              Ready for future S3 upload &amp; recipe generation pipeline
+              {analysisStatus === 'completed'
+                ? 'Hindi & English recipe ready below'
+                : analysisStatus === 'processing'
+                  ? 'Autonomous Qwen3-VL recipe pipeline running…'
+                  : 'Original session evidence saved locally'}
             </span>
           </div>
         </section>
+      )}
+
+      {/* Automatically Generated Bilingual Recipe */}
+      {isSessionFinished && (
+        <RecipeView
+          sessionId={sessionId}
+          apiBaseUrl={apiBaseUrl}
+          recipe={recipe}
+          analysisStatus={analysisStatus}
+          analysisError={analysisError}
+        />
       )}
 
       {/* Primary Two-Column Studio Grid */}
@@ -252,20 +330,16 @@ export default function CookingSession() {
             canSwitchCamera={camera.canSwitchCamera}
             isRecording={audio.isRecording}
             isSessionFinished={isSessionFinished}
-            shutterActive={shutterActive}
+            shutterActive={false}
             onStartCamera={camera.startCamera}
             onSwitchCamera={camera.switchCamera}
           />
 
           <CookingControls
             isRecording={audio.isRecording}
-            isCameraActive={camera.isCameraActive}
             isAudioRequesting={audio.status === 'requesting'}
             isSessionFinished={isSessionFinished}
-            hasRecordingStarted={audio.elapsedSeconds > 0}
-            onStartRecording={handleStartRecording}
-            onStopRecording={handleStopRecording}
-            onCaptureStage={handleCaptureStage}
+            onStartSession={handleStartSession}
             onFinishSession={handleFinishSession}
             onStartNewSession={handleStartNewSession}
           />
@@ -280,8 +354,8 @@ export default function CookingSession() {
             isRecording={audio.isRecording}
             isSessionFinished={isSessionFinished}
             segments={audio.segments}
-            onStartRecording={handleStartRecording}
-            onStopRecording={handleStopRecording}
+            onStartRecording={handleStartSession}
+            onStopRecording={handleFinishSession}
           />
 
           <TranscriptPanel
@@ -295,14 +369,13 @@ export default function CookingSession() {
         </div>
       </div>
 
-      {/* Captured Cooking Stages Timeline */}
-      <PhotoTimeline
-        photos={photos}
-        isCameraActive={camera.isCameraActive}
-        isSessionFinished={isSessionFinished}
-        onUpdateDescription={handleUpdatePhotoDescription}
-        onDeletePhoto={handleDeletePhoto}
-        onCaptureStage={handleCaptureStage}
+      {/* Autonomous Chronological Observations Timeline */}
+      <AutonomousTimeline
+        sessionId={sessionId}
+        apiBaseUrl={apiBaseUrl}
+        observations={observations}
+        analysisStatus={analysisStatus}
+        isRecording={audio.isRecording}
       />
     </main>
   );

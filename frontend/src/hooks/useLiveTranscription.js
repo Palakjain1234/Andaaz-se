@@ -144,7 +144,7 @@ export function useLiveTranscription() {
   }, [cleanupAudioGraph, clearStopCloseTimer, closeSocketImmediately]);
 
   const startTranscription = useCallback(
-    async (mediaStream, getTimestampSeconds) => {
+    async (mediaStream, getTimestampSeconds, sessionId = null) => {
       if (!mediaStream) {
         setConnectionStatus('error');
         setError('No active microphone stream available for transcription.');
@@ -187,7 +187,12 @@ export function useLiveTranscription() {
       setConnectionStatus('connecting');
 
       try {
-        const ws = new WebSocket(wsUrl);
+        const targetWsUrl = sessionId
+          ? `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}sessionId=${encodeURIComponent(
+              sessionId
+            )}`
+          : wsUrl;
+        const ws = new WebSocket(targetWsUrl);
         ws.binaryType = 'arraybuffer';
         wsRef.current = ws;
 

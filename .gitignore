@@ -1,5 +1,11 @@
 # Dependencies
 node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local temporary video & session data
+backend/.local-data/
 
 # Environment variables & secrets
 .env

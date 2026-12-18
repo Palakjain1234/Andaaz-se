@@ -11,6 +11,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 const DEFAULT_PORT = 4000;
 const DEFAULT_FRONTEND_URL = 'http://localhost:5173,http://localhost:5174';
 const DEFAULT_AWS_REGION = 'ap-southeast-2';
+const DEFAULT_AGENT_SERVICE_URL = 'http://127.0.0.1:8001';
 
 function parseAllowedOrigins(rawValue) {
   return rawValue
@@ -29,4 +30,6 @@ export const config = {
   ),
   awsRegion: envAwsRegion || DEFAULT_AWS_REGION,
   awsRegionSource: envAwsRegion ? 'AWS_REGION env' : 'default',
+  agentServiceUrl:
+    process.env.AGENT_SERVICE_URL?.trim() || DEFAULT_AGENT_SERVICE_URL,
 };

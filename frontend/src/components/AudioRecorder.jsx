@@ -94,8 +94,8 @@ export default function AudioRecorder({
 
       <p className="audio-helper-text">
         {isRecording
-          ? `Listening to ${displayCook}. You can capture cooking-stage photos anytime without interrupting audio.`
-          : `Capture ${displayCook}'s spoken tips, timing cues, and ingredient estimates in their natural language.`}
+          ? `Listening to ${displayCook} hands-free. Audio, video, and cooking observations are captured automatically.`
+          : `Click Start Cooking Session once to automatically record ${displayCook}'s spoken tips and cooking video with no further interaction.`}
       </p>
 
       {hasError && (

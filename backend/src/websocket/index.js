@@ -1,6 +1,7 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import { config } from '../config/env.js';
 import { createTranscribeSession } from '../services/transcribeService.js';
+import { defaultVideoSessionStore } from '../services/videoSessionService.js';
 
 function safeSendJson(socket, payload) {
   if (socket.readyState === WebSocket.OPEN) {
@@ -19,8 +20,18 @@ export function attachWebSocketServer(httpServer) {
     path: '/ws/transcribe',
   });
 
-  wss.on('connection', (socket) => {
-    console.log('[ws/transcribe] Client connected');
+  wss.on('connection', (socket, req) => {
+    let sessionId = null;
+    try {
+      const parsedUrl = new URL(req?.url || '/ws/transcribe', 'http://localhost');
+      sessionId = parsedUrl.searchParams.get('sessionId')?.trim() || null;
+    } catch {
+      sessionId = null;
+    }
+
+    console.log(
+      `[ws/transcribe] Client connected${sessionId ? ` (session: ${sessionId})` : ''}`
+    );
     let chunkCount = 0;
 
     safeSendJson(socket, {
@@ -46,6 +57,22 @@ export function attachWebSocketServer(httpServer) {
       onTranscript(result) {
         if (!result.isPartial) {
           console.log(`[ws/transcribe] Final transcript: ${result.text}`);
+          // Automatically persist verbatim finalized transcripts into the session store
+          if (sessionId) {
+            defaultVideoSessionStore
+              .appendTranscriptSegment(sessionId, {
+                id: result.resultId,
+                text: result.text,
+                startTime: result.startTime,
+                endTime: result.endTime,
+              })
+              .catch((err) => {
+                console.warn(
+                  `[ws/transcribe] Could not persist transcript for ${sessionId}:`,
+                  err.message
+                );
+              });
+          }
         }
         safeSendJson(socket, {
           type: 'transcript',

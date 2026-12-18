@@ -1,14 +1,10 @@
-import { Camera, CheckCircle2, Mic, RotateCcw, Square } from 'lucide-react';
+import { CheckCircle2, Mic, RotateCcw } from 'lucide-react';
 
 export default function CookingControls({
   isRecording,
-  isCameraActive,
   isAudioRequesting,
   isSessionFinished,
-  hasRecordingStarted,
-  onStartRecording,
-  onStopRecording,
-  onCaptureStage,
+  onStartSession,
   onFinishSession,
   onStartNewSession,
 }) {
@@ -40,48 +36,37 @@ export default function CookingControls({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={onStartRecording}
+            onClick={onStartSession}
             disabled={isAudioRequesting}
           >
             <Mic size={17} aria-hidden="true" />
             <span>
               {isAudioRequesting
-                ? 'Starting Mic…'
-                : hasRecordingStarted
-                  ? 'Resume Recording'
-                  : 'Start Recording'}
+                ? 'Starting Session…'
+                : 'Start Cooking Session'}
             </span>
           </button>
         ) : (
-          <button
-            type="button"
-            className="btn btn-stop"
-            onClick={onStopRecording}
-          >
-            <Square size={15} fill="currentColor" aria-hidden="true" />
-            <span>Stop Recording</span>
-          </button>
+          <div className="hands-free-indicator" aria-live="polite">
+            <span className="dot is-pulsing" aria-hidden="true" />
+            <span>
+              Hands-free mode active — recording audio, video &amp; observations
+              automatically
+            </span>
+          </div>
         )}
-
-        <button
-          type="button"
-          className="btn btn-capture"
-          onClick={onCaptureStage}
-          disabled={!isCameraActive}
-        >
-          <Camera size={17} aria-hidden="true" />
-          <span>Capture Cooking Stage</span>
-        </button>
       </div>
 
-      <button
-        type="button"
-        className="btn btn-outline-finish"
-        onClick={onFinishSession}
-      >
-        <CheckCircle2 size={17} aria-hidden="true" />
-        <span>Finish Cooking Session</span>
-      </button>
+      {isRecording && (
+        <button
+          type="button"
+          className="btn btn-stop"
+          onClick={onFinishSession}
+        >
+          <CheckCircle2 size={17} aria-hidden="true" />
+          <span>Finish Cooking Session</span>
+        </button>
+      )}
     </div>
   );
 }

@@ -2,10 +2,24 @@ import http from 'node:http';
 import { config } from './src/config/env.js';
 import { createApp } from './src/app.js';
 import { attachWebSocketServer } from './src/websocket/index.js';
+import { defaultVideoSessionStore } from './src/services/videoSessionService.js';
 
 const app = createApp();
 const server = http.createServer(app);
 const wss = attachWebSocketServer(server);
+
+defaultVideoSessionStore
+  .cleanupAbandonedSessions()
+  .then((removed) => {
+    if (removed.length > 0) {
+      console.log(
+        `[video] Cleaned up ${removed.length} abandoned temporary video session(s).`
+      );
+    }
+  })
+  .catch((err) => {
+    console.warn('[video] Startup cleanup warning:', err.message);
+  });
 
 server.listen(config.port, () => {
   console.log(

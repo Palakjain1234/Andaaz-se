@@ -40,7 +40,9 @@ function getMicErrorMessage(err) {
  * elapsed duration. Independent of the camera stream so photo capture never
  * interrupts audio recording.
  */
-export function useAudioRecorder() {
+export function useAudioRecorder({ onClipSaved } = {}) {
+  const onClipSavedRef = useRef(onClipSaved);
+  onClipSavedRef.current = onClipSaved;
   const streamRef = useRef(null);
   const recorderRef = useRef(null);
   const currentChunksRef = useRef([]);
@@ -156,18 +158,21 @@ export function useAudioRecorder() {
           const endedAtSeconds = Math.floor(accumulatedMsRef.current / 1000);
           const startedAtSeconds = segmentStartSecondsRef.current;
 
-          setSegments((prev) => [
-            ...prev,
-            {
-              id: `audio-${Date.now()}-${prev.length + 1}`,
+          setSegments((prev) => {
+            const clipIndex = prev.length;
+            const nextSegment = {
+              id: `audio-${Date.now()}-${clipIndex + 1}`,
+              clipIndex,
               blob,
               url,
               mimeType: resolvedMime,
               startedAtSeconds,
               endedAtSeconds,
               sizeBytes: blob.size,
-            },
-          ]);
+            };
+            onClipSavedRef.current?.(nextSegment);
+            return [...prev, nextSegment];
+          });
         }
         currentChunksRef.current = [];
       };
