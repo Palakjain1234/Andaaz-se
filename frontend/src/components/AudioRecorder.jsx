@@ -1,4 +1,4 @@
-import { AlertCircle, Mic, Pause, Play, Volume2 } from 'lucide-react';
+import { AlertCircle, Mic, Pause, Play, Square, Volume2 } from 'lucide-react';
 import { formatTimestamp } from '../utils/formatTime.js';
 
 const WAVEFORM_BAR_HEIGHTS = [
@@ -15,7 +15,8 @@ export default function AudioRecorder({
   isSessionFinished,
   segments,
   onStartRecording,
-  onStopRecording,
+  onPauseRecording,
+  onStopSession,
 }) {
   const hasError =
     status === 'denied' || status === 'error' || status === 'unsupported';
@@ -53,34 +54,49 @@ export default function AudioRecorder({
       </div>
 
       <div className="voice-wave-row">
-        {!isSessionFinished ? (
-          isRecording ? (
-            <button
-              type="button"
-              className="voice-circle-btn"
-              onClick={onStopRecording}
-              aria-label="Pause voice and video recording"
-              title="Pause while simmering or boiling"
-            >
-              <Pause size={22} fill="currentColor" aria-hidden="true" />
-            </button>
+        <div className="voice-control-cluster">
+          {!isSessionFinished ? (
+            isRecording ? (
+              <button
+                type="button"
+                className="voice-circle-btn"
+                onClick={onPauseRecording}
+                aria-label="Pause recording"
+                title="Pause while simmering or boiling"
+              >
+                <Pause size={21} fill="currentColor" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="voice-circle-btn"
+                onClick={onStartRecording}
+                disabled={status === 'requesting'}
+                aria-label={isPaused ? 'Resume recording' : 'Start recording'}
+                title={isPaused ? 'Resume recording' : 'Start cooking session'}
+              >
+                <Play size={21} fill="currentColor" aria-hidden="true" />
+              </button>
+            )
           ) : (
+            <div className="voice-circle-btn is-done" aria-hidden="true">
+              <Mic size={20} />
+            </div>
+          )}
+
+          {!isSessionFinished && (isRecording || isPaused) && onStopSession && (
             <button
               type="button"
-              className="voice-circle-btn"
-              onClick={onStartRecording}
-              disabled={status === 'requesting'}
-              aria-label={isPaused ? 'Resume recording' : 'Start recording'}
-              title={isPaused ? 'Resume recording' : 'Start cooking session'}
+              className="voice-stop-btn"
+              onClick={onStopSession}
+              aria-label="Stop recording and finish session"
+              title="Stop recording and generate recipe"
             >
-              <Play size={22} fill="currentColor" aria-hidden="true" />
+              <Square size={14} fill="currentColor" aria-hidden="true" />
+              <span>Stop</span>
             </button>
-          )
-        ) : (
-          <div className="voice-circle-btn is-done" aria-hidden="true">
-            <Mic size={20} />
-          </div>
-        )}
+          )}
+        </div>
 
         <div
           className={`voice-waveform ${isRecording ? 'is-active' : ''}`}

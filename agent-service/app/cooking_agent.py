@@ -268,8 +268,8 @@ def analyze_frame_group_with_qwen(
         "with these exact keys:\n"
         "{\n"
         '  "is_useful_recipe_stage": true | false,\n'
-        '  "stage_label": "2-4 word label e.g. Grated carrots, Milk simmering, Final halwa, or Ignored",\n'
-        '  "summary": "ONE concise sentence (max 12 words) describing ONLY the food/cooking stage (never mention phone screens or watching videos)",\n'
+        '  "stage_label": "Concise 3-7 word ENGLISH cooking-purpose caption ONLY (e.g. Pinch of salt, Before adding milk to Gajar ka Halwa, Sautéing grated carrots in ghee, Mixing grated mawa). NEVER mention phone, smartphone, screen, camera, YouTube, video, or someone holding a phone.",\n'
+        '  "summary": "ONE concise English caption (max 10 words) stating ONLY the cooking purpose/stage — NEVER mention phones, screens, videos, or people holding devices.",\n'
         '  "ingredients": ["visible or explicitly mentioned ingredient names"],\n'
         '  "utensils": ["visible utensils/vessels e.g. kadhai, ladle, katori, spoon"],\n'
         '  "gestures": ["visible hand/cooking gestures e.g. pinching, pouring, stirring, scooping"],\n'
@@ -292,10 +292,16 @@ def analyze_frame_group_with_qwen(
         '  "implicit_instructions": ["unspoken visual cues like medium flame, continuous stirring, golden hue"],\n'
         '  "uncertainty_notes": ["any visual occlusion, ambiguity, or missing quantity details"]\n'
         "}\n"
-        "Strict filtering rules:\n"
-        "- Set `is_useful_recipe_stage` to FALSE for waste frames: empty gas burner / turning on stove, "
-        "paused/intro/title screens, empty pans with no food, hands/person with no cooking visible, or outro screens.\n"
-        "- Set `is_useful_recipe_stage` to TRUE ONLY when actual food/ingredients/cooking texture or dish progress is clearly shown.\n"
+        "Strict filtering & caption rules:\n"
+        "- IMPORTANT: The user may film a cooking video playing on a phone, tablet, or monitor during testing. "
+        "Always treat the food and cooking shown INSIDE that display as the real cooking scene!\n"
+        "- Set `is_useful_recipe_stage` to TRUE whenever food, ingredients, stirring, pouring, roasting, simmering, "
+        "or dish progress is visible (even if filmed off a phone/tablet screen).\n"
+        "- Set `is_useful_recipe_stage` to FALSE ONLY for waste frames: empty gas burner with no pan/food, "
+        "completely black/covered camera, or empty pans with no food.\n"
+        "- NEVER mention phone, smartphone, screen, camera, YouTube, or 'person holding a phone' anywhere in "
+        "`stage_label` or `summary` — write ONLY the short English cooking purpose (e.g. 'Pinch of salt', "
+        "'Before adding milk in Gajar ka Halwa', 'Sautéing grated carrots in ghee').\n"
         "- Never invent grams/ml or exact measurements when not visually supported. Never ask questions."
     )
 

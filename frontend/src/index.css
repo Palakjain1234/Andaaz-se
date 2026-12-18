@@ -687,6 +687,38 @@ input {
   cursor: wait;
 }
 
+.voice-control-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.voice-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  block-size: 38px;
+  padding: 0 0.8rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--brand-rose);
+  background-color: var(--brand-rose-soft);
+  color: var(--brand-rose);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-smooth),
+    color 140ms var(--ease-smooth),
+    transform 140ms var(--ease-smooth);
+}
+
+.voice-stop-btn:hover {
+  background-color: var(--brand-rose);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
 .voice-circle-btn.is-done {
   background-color: var(--bg-warm-tint);
   color: var(--brand-rose);
@@ -934,10 +966,12 @@ input {
 .moment-mini-label {
   font-size: 0.78rem;
   font-weight: 600;
+  line-height: 1.3;
   color: var(--text-primary);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* ==========================================================================
@@ -1501,6 +1535,652 @@ input {
   align-items: center;
   gap: 0.35rem;
   border-radius: var(--radius-pill);
+}
+
+/* ==========================================================================
+   Heirloom Recipe Hero Card & Recipe Book Gallery
+   ========================================================================== */
+.nav-link {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.recipe-card-hero {
+  border: 1.5px solid var(--border-card);
+  box-shadow: var(--shadow-card);
+}
+
+.recipe-loading-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  padding: 0.35rem 0.1rem;
+}
+
+.recipe-loading-badge {
+  inline-size: 46px;
+  block-size: 46px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--brand-rose), var(--brand-rose-hover));
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.recipe-loading-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.recipe-loading-pills,
+.recipe-hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-block-start: 0.25rem;
+}
+
+.recipe-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--brand-rose);
+}
+
+.recipe-hero-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.9rem;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--bg-banner-start), var(--bg-banner-end));
+  border: 1px solid var(--border-soft);
+  margin-block-end: 1rem;
+}
+
+.recipe-hero-media {
+  inline-size: 100%;
+  max-block-size: 230px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background-color: var(--bg-camera-well);
+}
+
+.recipe-hero-img {
+  inline-size: 100%;
+  block-size: 100%;
+  max-block-size: 230px;
+  object-fit: cover;
+  display: block;
+}
+
+.recipe-hero-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  flex: 1;
+}
+
+.recipe-hero-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.recipe-hero-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 1.48rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.recipe-hero-hindi-sub {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.recipe-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.recipe-step-num {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brand-rose);
+}
+
+.recipe-book-back-row {
+  display: flex;
+  align-items: center;
+  margin-block-end: 0.15rem;
+}
+
+.recipe-book-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: var(--radius-pill);
+  z-index: 1;
+}
+
+.recipe-book-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.65rem;
+  padding: 2.25rem 1.25rem;
+}
+
+.recipe-book-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.95rem;
+}
+
+.recipe-book-card {
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  text-align: left;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-card);
+  border-block-start: 3px solid var(--brand-rose);
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  transition: transform 150ms var(--ease-smooth),
+    box-shadow 150ms var(--ease-smooth);
+}
+
+.recipe-book-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-pill);
+}
+
+.recipe-book-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.2rem;
+}
+
+.recipe-book-followup-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.18rem 0.52rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--brand-rose);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.recipe-book-card-body {
+  padding: 1rem 1.1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  flex: 1;
+}
+
+.recipe-book-cook-tag {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.recipe-book-card-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.16rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.recipe-book-card-hindi {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.recipe-book-card-summary {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.recipe-book-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-block-start: auto;
+  padding-block-start: 0.6rem;
+}
+
+@media (min-width: 640px) {
+  .recipe-book-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .recipe-hero-banner {
+    flex-direction: row;
+    align-items: center;
+    padding: 1.15rem;
+  }
+
+  .recipe-hero-media {
+    inline-size: 240px;
+    flex-shrink: 0;
+    aspect-ratio: 4 / 3;
+  }
+
+  .recipe-book-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.15rem;
+  }
+}
+
+/* ==========================================================================
+   Heirloom Recipe Card Art (Image 2), Steps Card & Dotted Ingredients (Image 1)
+   ========================================================================== */
+.recipe-art-banner {
+  position: relative;
+  inline-size: 100%;
+  block-size: 168px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #fce7ec 0%, #f5cbd6 55%, #eec0cd 100%);
+  border: 1px solid var(--border-soft);
+  margin-block-end: 1rem;
+}
+
+.recipe-art-banner.is-compact {
+  block-size: 128px;
+  border-radius: 16px;
+  margin: 0.7rem 0.7rem 0;
+  inline-size: calc(100% - 1.4rem);
+}
+
+[data-theme='dark'] .recipe-art-banner {
+  background: linear-gradient(135deg, #27131c 0%, #3a1b28 55%, #4d2234 100%);
+  border-color: rgba(230, 106, 139, 0.2);
+}
+
+.recipe-art-svg {
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+}
+
+.recipe-art-wave-1 {
+  fill: rgba(168, 36, 71, 0.08);
+}
+
+.recipe-art-wave-2 {
+  fill: rgba(168, 36, 71, 0.12);
+}
+
+[data-theme='dark'] .recipe-art-wave-1 {
+  fill: rgba(230, 106, 139, 0.09);
+}
+
+[data-theme='dark'] .recipe-art-wave-2 {
+  fill: rgba(230, 106, 139, 0.14);
+}
+
+.recipe-art-stroke {
+  stroke: var(--brand-rose);
+}
+
+[data-theme='dark'] .recipe-art-stroke {
+  stroke: #e66a8b;
+}
+
+.recipe-art-sparkle {
+  fill: var(--brand-rose);
+  opacity: 0.55;
+}
+
+[data-theme='dark'] .recipe-art-sparkle {
+  fill: #e66a8b;
+  opacity: 0.65;
+}
+
+.recipe-art-heart-btn {
+  position: absolute;
+  inset-block-start: 0.75rem;
+  inset-inline-end: 0.75rem;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 50%;
+  border: 0;
+  background-color: transparent;
+  color: var(--brand-rose);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-smooth);
+}
+
+[data-theme='dark'] .recipe-art-heart-btn {
+  color: #e66a8b;
+}
+
+.recipe-art-heart-btn:hover:not(.is-static) {
+  transform: scale(1.12);
+}
+
+.recipe-art-heart-btn.is-static {
+  cursor: default;
+}
+
+.recipe-card-intro {
+  margin-block-end: 1.1rem;
+}
+
+.recipe-hero-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.recipe-intro-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.recipe-column-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* Floating rounded Steps card (matching Image 1) */
+.recipe-steps-card {
+  padding: 1.2rem 1.25rem;
+  border-radius: 24px;
+  background-color: #ffffff;
+  border: 1px solid var(--border-soft);
+  box-shadow: 0 8px 24px rgba(59, 28, 38, 0.06);
+}
+
+[data-theme='dark'] .recipe-steps-card {
+  background-color: #2b1821;
+  border-color: rgba(230, 106, 139, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.recipe-numbered-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.recipe-numbered-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.recipe-step-index {
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--brand-rose);
+  min-inline-size: 1.35rem;
+  line-height: 1.6;
+}
+
+.recipe-step-content {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.recipe-step-text {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.recipe-inline-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  margin-inline-start: 0.45rem;
+  padding: 0.08rem 0.42rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--brand-rose-soft);
+  color: var(--brand-rose);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+/* Ingredients heading + Rose Dotted-Leader Card (matching Image 1 in Andaaz Se rose theme) */
+.recipe-ingredients-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.recipe-ingredients-heading {
+  margin: 0 0 0 0.25rem;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.recipe-ingredients-card {
+  padding: 1.15rem 1.35rem;
+  border-radius: 24px;
+  background: linear-gradient(135deg, #c23b5e 0%, #a82447 100%);
+  color: #fffaf7;
+  box-shadow: 0 10px 26px rgba(168, 36, 71, 0.24);
+}
+
+[data-theme='dark'] .recipe-ingredients-card {
+  background: linear-gradient(135deg, #8c203e 0%, #6d1831 100%);
+  border: 1px solid rgba(230, 106, 139, 0.28);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.recipe-dotted-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+}
+
+.recipe-dotted-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.recipe-dotted-name {
+  font-size: 0.96rem;
+  font-weight: 500;
+  color: #fffaf7;
+}
+
+.recipe-dotted-leader {
+  flex: 1;
+  min-inline-size: 1.25rem;
+  border-bottom: 1.5px dotted rgba(255, 250, 247, 0.52);
+  transform: translateY(-3px);
+}
+
+.recipe-dotted-qty {
+  font-family: var(--font-mono);
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.recipe-extra-box {
+  padding: 0.9rem 1.05rem;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-card-inner);
+  border: 1px solid var(--border-soft);
+}
+
+.recipe-extra-box.is-uncertainty {
+  border-style: dashed;
+}
+
+/* ==========================================================================
+   Shimmer Loading UI (Recipe Card + Key Cooking Moments)
+   ========================================================================== */
+.moments-loading-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.moments-loading-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--brand-rose);
+}
+
+.recipe-skeleton-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-block-start: 1rem;
+}
+
+.recipe-ingredients-card.is-skeleton,
+.recipe-steps-card.is-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.shimmer-block,
+.shimmer-line {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-warm-tint);
+}
+
+[data-theme='dark'] .shimmer-block,
+[data-theme='dark'] .shimmer-line {
+  background-color: rgba(230, 106, 139, 0.14);
+}
+
+.shimmer-line {
+  display: block;
+  block-size: 11px;
+  border-radius: var(--radius-pill);
+}
+
+.shimmer-line.is-short {
+  inline-size: 38%;
+}
+
+.shimmer-line.is-med {
+  inline-size: 68%;
+}
+
+.shimmer-line.is-wide {
+  inline-size: 92%;
+}
+
+.shimmer-line.is-light {
+  background-color: rgba(255, 250, 247, 0.25);
+}
+
+.shimmer-block::after,
+.shimmer-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.45),
+    transparent
+  );
+  animation: andaaz-shimmer 1.35s ease-in-out infinite;
+}
+
+[data-theme='dark'] .shimmer-block::after,
+[data-theme='dark'] .shimmer-line::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.14),
+    transparent
+  );
+}
+
+@keyframes andaaz-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

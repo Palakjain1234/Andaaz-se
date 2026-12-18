@@ -1,10 +1,33 @@
 import { useState } from 'react';
-import { ArrowRight, Image as ImageIcon } from 'lucide-react';
+import { ArrowRight, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { formatTimestamp } from '../utils/formatTime.js';
+
+const META_DEVICE_RE = /\b(phone|smartphone|screen|video|youtube|holding|watching|device|displaying)\b/i;
+
+function getCleanFramePurpose(obs, index) {
+  const rawLabel = (obs.stage_label || '').trim();
+  if (rawLabel && !META_DEVICE_RE.test(rawLabel) && rawLabel.toLowerCase() !== 'ignored') {
+    return rawLabel;
+  }
+
+  const action = (obs.actions?.[0] || obs.cooking_state || '').trim();
+  const ingredient = (obs.ingredients?.[0] || '').trim();
+  if (action && action.toLowerCase() !== 'unknown' && ingredient) {
+    const capAction = action.charAt(0).toUpperCase() + action.slice(1);
+    return `${capAction} ${ingredient}`;
+  }
+  if (ingredient) {
+    return `Adding ${ingredient}`;
+  }
+  if (action && action.toLowerCase() !== 'unknown') {
+    return action.charAt(0).toUpperCase() + action.slice(1);
+  }
+  return `Cooking stage ${index + 1}`;
+}
 
 /**
  * Compact, visual-first Key Cooking Moments card matching the mobile design:
- * - Shows a crisp 3-column thumbnail strip (timestamp + short label)
+ * - Shows a crisp 3-column thumbnail strip (timestamp + concise English cooking purpose)
  * - "View All →" toggles the full curated grid on mobile or desktop
  * - Automatically hides waste frames (empty gas burners, paused screens)
  */
@@ -18,9 +41,15 @@ export default function AutonomousTimeline({
   const [showAll, setShowAll] = useState(false);
   const base = apiBaseUrl.replace(/\/$/, '');
 
-  const curatedObservations = observations.filter(
+  const strictlyUseful = observations.filter(
     (obs) => obs.is_useful_recipe_stage !== false
   );
+  // Fallback: if the model over-filtered every frame (e.g., when filming a phone screen),
+  // still show observations that have captured frames so Key Cooking Moments is not blank.
+  const curatedObservations =
+    strictlyUseful.length > 0
+      ? strictlyUseful
+      : observations.filter((obs) => (obs.evidence_frames?.length || 0) > 0);
 
   const visibleObservations = showAll
     ? curatedObservations
@@ -60,13 +89,33 @@ export default function AutonomousTimeline({
       </div>
 
       {curatedObservations.length === 0 ? (
-        <div className="timeline-empty">
-          <p className="timeline-empty-copy">
-            {isRecording
-              ? 'Capturing key cooking stages automatically…'
-              : 'Key moments like grating, stirring, and adding milk will appear here automatically.'}
-          </p>
-        </div>
+        analysisStatus === 'processing' || analysisStatus === 'observing' ? (
+          <div className="moments-loading-wrap" aria-live="polite">
+            <div className="moments-loading-status">
+              <Loader2 size={15} className="spin-icon" aria-hidden="true" />
+              <span>Loading key cooking moments…</span>
+            </div>
+            <div className="moments-strip" aria-hidden="true">
+              {[0, 1, 2].map((i) => (
+                <div key={`skel-${i}`} className="moment-mini-card is-skeleton">
+                  <div className="moment-thumb-wrap shimmer-block" />
+                  <div className="moment-mini-meta">
+                    <span className="shimmer-line is-short" />
+                    <span className="shimmer-line is-med" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="timeline-empty">
+            <p className="timeline-empty-copy">
+              {isRecording
+                ? 'Capturing key cooking stages automatically…'
+                : 'Key moments like grating, stirring, and adding milk will appear here automatically.'}
+            </p>
+          </div>
+        )
       ) : (
         <ol
           className={`moments-strip ${showAll ? 'is-expanded' : ''}`}
@@ -86,11 +135,7 @@ export default function AutonomousTimeline({
                 )}/frames/${encodeURIComponent(preferredFrame.filename)}`
               : null;
 
-            const stageHeading =
-              obs.stage_label?.trim() ||
-              (obs.cooking_state && obs.cooking_state !== 'unknown'
-                ? obs.cooking_state
-                : `Stage ${index + 1}`);
+            const stageHeading = getCleanFramePurpose(obs, index);
 
             return (
               <li

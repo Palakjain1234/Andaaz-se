@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, ChefHat, ChevronLeft, Moon, Sun } from 'lucide-react';
+import { ChefHat, ChevronLeft, Moon, Sun } from 'lucide-react';
 
 export default function Header() {
   const [theme, setTheme] = useState(() => {
@@ -60,12 +60,6 @@ export default function Header() {
                 Cooking Session
               </a>
             </li>
-            <li>
-              <span className="nav-link is-placeholder" aria-disabled="true">
-                <BookOpen size={15} aria-hidden="true" />
-                Recipe Book
-              </span>
-            </li>
           </ul>
         </nav>
 
@@ -83,7 +77,7 @@ export default function Header() {
               {theme === 'dark' ? <Moon size={12} /> : <Sun size={12} />}
             </span>
             <span className="theme-toggle-track-icon" aria-hidden="true">
-              {theme === 'dark' ? <Sun size={12} /> : <Sun size={12} />}
+              <Sun size={12} />
             </span>
           </button>
         </div>

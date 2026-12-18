@@ -300,6 +300,7 @@ export default function CookingSession() {
         <RecipeView
           sessionId={sessionId}
           apiBaseUrl={apiBaseUrl}
+          recipeName={recipeName}
           cookName={cookName}
           recipe={recipe}
           followUps={followUps}
@@ -336,7 +337,8 @@ export default function CookingSession() {
             isSessionFinished={isSessionFinished}
             segments={audio.segments}
             onStartRecording={handleStartSession}
-            onStopRecording={handlePauseSession}
+            onPauseRecording={handlePauseSession}
+            onStopSession={handleFinishSession}
           />
 
           <TranscriptPanel
