@@ -27,6 +27,115 @@ function chunkFileName(sequenceNumber) {
   return `chunk_${String(sequenceNumber).padStart(6, '0')}.webm`;
 }
 
+function formatSecondsMmSs(seconds) {
+  const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+  const ss = String(safe % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function normalizeSegmentRecord(seg, fallbackIndex, nowIso) {
+  const id =
+    seg.id || seg.resultId || `seg-${Date.now()}-${fallbackIndex + 1}`;
+  const startTime =
+    typeof seg.startTime === 'number' && Number.isFinite(seg.startTime)
+      ? seg.startTime
+      : null;
+  const endTime =
+    typeof seg.endTime === 'number' && Number.isFinite(seg.endTime)
+      ? seg.endTime
+      : null;
+  const items = Array.isArray(seg.items) ? seg.items : [];
+  const arrivalTimestampSeconds =
+    typeof seg.arrivalTimestampSeconds === 'number' &&
+    Number.isFinite(seg.arrivalTimestampSeconds)
+      ? seg.arrivalTimestampSeconds
+      : null;
+  const fallbackTs =
+    typeof seg.timestampSeconds === 'number' &&
+    Number.isFinite(seg.timestampSeconds)
+      ? seg.timestampSeconds
+      : 0;
+  const primarySeconds =
+    startTime !== null ? Math.floor(startTime) : fallbackTs;
+
+  return {
+    id: String(id),
+    text: String(seg.text || ''),
+    startTime,
+    endTime,
+    items,
+    arrivalTimestampSeconds,
+    timestampSeconds: primarySeconds,
+    timestampFormatted:
+      startTime !== null
+        ? formatSecondsMmSs(primarySeconds)
+        : seg.timestampFormatted || formatSecondsMmSs(primarySeconds),
+    received_at: seg.received_at || nowIso,
+  };
+}
+
+/**
+ * Merges transcript segments by stable ID without ever overwriting accurate
+ * backend AWS startTime/endTime/items with incomplete frontend records,
+ * and without creating duplicates.
+ */
+function mergeTranscriptSegments(existingList, incomingList, nowIso) {
+  const byId = new Map();
+
+  for (let i = 0; i < (existingList || []).length; i += 1) {
+    const seg = existingList[i];
+    if (!seg || !seg.text) continue;
+    const norm = normalizeSegmentRecord(seg, i, nowIso);
+    byId.set(norm.id, norm);
+  }
+
+  for (let i = 0; i < (incomingList || []).length; i += 1) {
+    const seg = incomingList[i];
+    if (!seg || !seg.text) continue;
+    const incoming = normalizeSegmentRecord(seg, byId.size + i, nowIso);
+    const existing = byId.get(incoming.id);
+
+    if (!existing) {
+      byId.set(incoming.id, incoming);
+      continue;
+    }
+
+    const mergedStartTime =
+      existing.startTime !== null ? existing.startTime : incoming.startTime;
+    const mergedEndTime =
+      existing.endTime !== null ? existing.endTime : incoming.endTime;
+    const mergedItems =
+      existing.items.length > 0 ? existing.items : incoming.items;
+    const mergedArrival =
+      existing.arrivalTimestampSeconds !== null
+        ? existing.arrivalTimestampSeconds
+        : incoming.arrivalTimestampSeconds;
+    const primarySeconds =
+      mergedStartTime !== null
+        ? Math.floor(mergedStartTime)
+        : existing.timestampSeconds ?? incoming.timestampSeconds;
+
+    byId.set(incoming.id, {
+      id: existing.id,
+      text: existing.text || incoming.text,
+      startTime: mergedStartTime,
+      endTime: mergedEndTime,
+      items: mergedItems,
+      arrivalTimestampSeconds: mergedArrival,
+      timestampSeconds: primarySeconds,
+      timestampFormatted: formatSecondsMmSs(primarySeconds),
+      received_at: existing.received_at || incoming.received_at,
+    });
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const aTime = a.startTime !== null ? a.startTime : a.timestampSeconds;
+    const bTime = b.startTime !== null ? b.startTime : b.timestampSeconds;
+    return aTime - bTime;
+  });
+}
+
 function computeMissingSequences(chunksMap, expectedTotal = null) {
   const seqs = Object.keys(chunksMap)
     .map((k) => Number.parseInt(k, 10))
@@ -132,9 +241,26 @@ export function createVideoSessionStore({
     const sessionDir = getSessionDir(sessionId);
     await fsp.mkdir(path.join(sessionDir, 'chunks'), { recursive: true });
     const metaPath = getMetadataPath(sessionId);
-    const tmpPath = `${metaPath}.tmp`;
+    const tmpPath = `${metaPath}.${process.pid}.${Date.now()}.tmp`;
     await fsp.writeFile(tmpPath, JSON.stringify(metadata, null, 2), 'utf8');
-    await fsp.rename(tmpPath, metaPath);
+
+    // Retry atomic rename briefly on Windows EPERM/EBUSY when Python is reading metadata.json
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        await fsp.rename(tmpPath, metaPath);
+        return;
+      } catch (err) {
+        if (
+          (err?.code === 'EPERM' || err?.code === 'EBUSY') &&
+          attempt < 5
+        ) {
+          await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+          continue;
+        }
+        await fsp.rm(tmpPath, { force: true }).catch(() => {});
+        throw err;
+      }
+    }
   }
 
   async function initSession({
@@ -322,7 +448,11 @@ export function createVideoSessionStore({
         metadata.expected_total_chunks = expectedTotalChunks;
       }
       if (Array.isArray(transcriptSegments)) {
-        metadata.transcript_segments = transcriptSegments;
+        metadata.transcript_segments = mergeTranscriptSegments(
+          metadata.transcript_segments,
+          transcriptSegments,
+          new Date().toISOString()
+        );
       }
 
       const missing = computeMissingSequences(
@@ -427,33 +557,13 @@ export function createVideoSessionStore({
         };
       }
 
-      if (!Array.isArray(metadata.transcript_segments)) {
-        metadata.transcript_segments = [];
-      }
-
-      const segId =
-        segment.id ||
-        segment.resultId ||
-        `seg-${Date.now()}-${metadata.transcript_segments.length + 1}`;
-
-      const exists = metadata.transcript_segments.some((s) => s.id === segId);
-      if (!exists) {
-        metadata.transcript_segments.push({
-          id: segId,
-          text: segment.text,
-          startTime: segment.startTime ?? null,
-          endTime: segment.endTime ?? null,
-          timestampSeconds:
-            segment.timestampSeconds ??
-            (typeof segment.startTime === 'number'
-              ? Math.floor(segment.startTime)
-              : 0),
-          timestampFormatted: segment.timestampFormatted ?? null,
-          received_at: now,
-        });
-        metadata.updated_at = now;
-        await writeMetadata(safeId, metadata);
-      }
+      metadata.transcript_segments = mergeTranscriptSegments(
+        metadata.transcript_segments,
+        [segment],
+        now
+      );
+      metadata.updated_at = now;
+      await writeMetadata(safeId, metadata);
 
       return metadata;
     });

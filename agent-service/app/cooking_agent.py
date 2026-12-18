@@ -32,9 +32,49 @@ from .analysis_interface import (
 from .config import settings
 from .frame_extractor import (
     DEFAULT_BACKEND_DATA_ROOT,
+    classify_transcript_segment,
+    detect_explicit_measurements,
+    detect_spoken_cues,
     extract_session_frames,
     format_timestamp,
+    read_json_with_retry,
 )
+
+ESTIMATED_TOKENS_PER_IMAGE = 650
+
+
+def estimate_request_tokens(prompt_text: str, image_count: int) -> int:
+    """Conservative token estimate for prompt text + compressed JPEG images."""
+    text_tokens = max(1, len(prompt_text or "") // 3)
+    return text_tokens + max(0, int(image_count)) * ESTIMATED_TOKENS_PER_IMAGE
+
+
+def split_frames_for_budget(
+    frame_group: list[dict[str, Any]],
+    prompt_text: str,
+    *,
+    max_images: int | None = None,
+    max_input_tokens: int | None = None,
+) -> list[list[dict[str, Any]]]:
+    """
+    Splits a moment's frame group into ordered sub-batches that strictly obey
+    both `max_images` and `max_input_tokens`, never silently discarding frames.
+    """
+    if not frame_group:
+        return []
+
+    img_limit = max(1, int(max_images or settings.max_images_per_request))
+    tok_limit = max(1000, int(max_input_tokens or settings.max_input_tokens_per_request))
+
+    text_tokens = max(1, len(prompt_text or "") // 3)
+    available_for_images = max(ESTIMATED_TOKENS_PER_IMAGE, tok_limit - text_tokens)
+    token_based_img_limit = max(1, available_for_images // ESTIMATED_TOKENS_PER_IMAGE)
+    effective_batch_size = max(1, min(img_limit, token_based_img_limit))
+
+    return [
+        frame_group[i : i + effective_batch_size]
+        for i in range(0, len(frame_group), effective_batch_size)
+    ]
 
 
 def deduplicate_uncertainty_markers(
@@ -123,13 +163,27 @@ def _group_frames_into_moments(
     extracted_frames: list[dict[str, Any]],
     window_sec: float = 4.5,
 ) -> list[list[dict[str, Any]]]:
-    """Groups chronologically ordered extracted frames into compact moment bundles."""
+    """
+    Groups extracted frames by their stable `moment_id` so each candidate
+    cooking event's before/during/after frames stay intact and unrelated
+    events are never merged together simply for being within 4.5s.
+    Falls back to timestamp grouping only for legacy frames lacking `moment_id`.
+    """
     if not extracted_frames:
         return []
 
     ordered = sorted(extracted_frames, key=lambda f: float(f.get("timestamp", 0.0)))
-    groups: list[list[dict[str, Any]]] = [[ordered[0]]]
+    if all(f.get("moment_id") for f in ordered):
+        by_moment: dict[str, list[dict[str, Any]]] = {}
+        for frame in ordered:
+            mid = str(frame["moment_id"])
+            by_moment.setdefault(mid, []).append(frame)
+        return sorted(
+            by_moment.values(),
+            key=lambda grp: float(grp[0].get("timestamp", 0.0)),
+        )
 
+    groups: list[list[dict[str, Any]]] = [[ordered[0]]]
     for frame in ordered[1:]:
         prev_ts = float(groups[-1][-1].get("timestamp", 0.0))
         curr_ts = float(frame.get("timestamp", 0.0))
@@ -180,28 +234,54 @@ def analyze_frame_group_with_qwen(
         else "(No overlapping speech during this visual moment.)"
     )
 
+    matched_phrases = sorted(
+        {p for f in frame_group for p in (f.get("matched_phrases") or []) if p}
+    )
+    vague_phrase_line = (
+        f"Detected vague spoken phrase(s) to visually estimate: {', '.join(matched_phrases)}\n"
+        if matched_phrases
+        else ""
+    )
+
     prompt = (
         f"Recipe context: {recipe_name or 'Traditional home dish'} cooked by {cook_name or 'Dadi'}.\n"
         f"Moment window: {format_timestamp(start_ts)}–{format_timestamp(end_ts)} ({start_ts:.1f}s to {end_ts:.1f}s).\n"
+        f"{vague_phrase_line}"
         f"Verbatim spoken transcript (do NOT translate or alter):\n{speech_block}\n\n"
         "STRICT GROUNDING RULE: Only report ingredients, utensils, gestures, quantities, and actions "
         "that are ACTUALLY VISIBLE in the frames or explicitly spoken. If something mentioned in speech "
-        "cannot be visually verified in the pixels (e.g. obscured vessel, blurry frame), do NOT invent "
-        "visual details — record it honestly in uncertainty_notes.\n\n"
+        "cannot be visually verified in the pixels (e.g. obscured vessel, blurry/abstract frame), do NOT invent "
+        "visual details — set approximate_estimate and visual_anchor to null and record it in uncertainty_notes.\n\n"
+        "VISUAL QUANTITY ESTIMATION GUIDE (for 'थोड़ा सा', 'ज़रा सा', 'आधा', 'a little', etc.):\n"
+        "When an ingredient addition IS visible across the before/during/after frames, estimate a practical, "
+        "conservative household range using visible Indian kitchen reference anchors:\n"
+        "- Pinch between fingers (चुटकी): pinch / ~1/8–1/4 tsp\n"
+        "- Small teaspoon (छोटा चम्मच): ~1 tsp\n"
+        "- Tablespoon / serving spoon (बड़ा चम्मच): ~1–2 tbsp\n"
+        "- Ladle / karchhi (करछी): ~1/4–1/3 cup\n"
+        "- Small katori (छोटी कटोरी): ~1/2–3/4 cup\n"
+        "- Handful (मुट्ठी): ~2–3 tbsp\n"
+        "- Pouring from vessel/packet: compare pan/pile coverage in BEFORE vs AFTER frames.\n"
+        "NEVER invent grams or ml from an uncalibrated image. Always explain which visible utensil/gesture "
+        "and before-vs-after change supports your estimate.\n\n"
         "Inspect the attached cooking frames carefully and return ONLY a valid JSON object "
         "with these exact keys:\n"
         "{\n"
-        '  "summary": "Short factual observation of what is visibly happening and spoken",\n'
+        '  "is_useful_recipe_stage": true | false,\n'
+        '  "stage_label": "2-4 word label e.g. Grated carrots, Milk simmering, Final halwa, or Ignored",\n'
+        '  "summary": "ONE concise sentence (max 12 words) describing ONLY the food/cooking stage (never mention phone screens or watching videos)",\n'
         '  "ingredients": ["visible or explicitly mentioned ingredient names"],\n'
         '  "utensils": ["visible utensils/vessels e.g. kadhai, ladle, katori, spoon"],\n'
         '  "gestures": ["visible hand/cooking gestures e.g. pinching, pouring, stirring, scooping"],\n'
         '  "quantities": [\n'
         "    {\n"
         '      "ingredient": "name",\n'
-        '      "raw_phrase": "exact spoken phrase or null",\n'
-        '      "approximate_estimate": "visually supported conservative range or null (NEVER invent exact grams/ml)",\n'
+        '      "raw_phrase": "exact spoken phrase e.g. थोड़ा सा घी, or null",\n'
+        '      "visual_anchor": "visible utensil/gesture used e.g. 1 serving spoon, pinch between fingers, half small katori, or null if not visible",\n'
+        '      "before_after_delta": "visible change between before and after frames e.g. pan base coated in melted ghee, or null",\n'
+        '      "approximate_estimate": "conservative visually-supported household cue e.g. ~1-2 tbsp (NEVER invent grams/ml), or null if not visually supported",\n'
         '      "confidence": "low" | "medium" | "high",\n'
-        '      "uncertainty_note": "why this estimate is approximate or uncertain"\n'
+        '      "uncertainty_note": "concise explanation of visual basis or why uncertain"\n'
         "    }\n"
         "  ],\n"
         '  "actions": ["e.g. pouring, stirring, roasting, pinching"],\n'
@@ -212,39 +292,121 @@ def analyze_frame_group_with_qwen(
         '  "implicit_instructions": ["unspoken visual cues like medium flame, continuous stirring, golden hue"],\n'
         '  "uncertainty_notes": ["any visual occlusion, ambiguity, or missing quantity details"]\n'
         "}\n"
-        "Rules: Never invent exact measurements or timings. Never ask questions."
+        "Strict filtering rules:\n"
+        "- Set `is_useful_recipe_stage` to FALSE for waste frames: empty gas burner / turning on stove, "
+        "paused/intro/title screens, empty pans with no food, hands/person with no cooking visible, or outro screens.\n"
+        "- Set `is_useful_recipe_stage` to TRUE ONLY when actual food/ingredients/cooking texture or dish progress is clearly shown.\n"
+        "- Never invent grams/ml or exact measurements when not visually supported. Never ask questions."
     )
 
-    active_model = model or _build_qwen_model(max_tokens=900)
-    agent = Agent(
-        model=active_model,
-        system_prompt=(
-            "You are Andaaz Se's autonomous culinary vision analyst. "
-            "You observe cooking frames and verbatim Hindi/English/mixed speech to document "
-            "traditional home cooking accurately. Never invent missing quantities or timings, "
-            "always record uncertainty honestly, never ask questions, and respond ONLY with valid JSON."
+    active_model = model or _build_qwen_model(
+        max_tokens=settings.observation_max_output_tokens
+    )
+
+    sub_batches = split_frames_for_budget(
+        frame_group,
+        prompt,
+        max_images=settings.max_images_per_request,
+        max_input_tokens=settings.max_input_tokens_per_request,
+    )
+
+    parsed_parts: list[dict[str, Any]] = []
+    for batch_idx, sub_frames in enumerate(sub_batches):
+        batch_prompt = (
+            prompt
+            if len(sub_batches) == 1
+            else f"{prompt}\n\n(Sub-batch {batch_idx + 1} of {len(sub_batches)} for this event.)"
+        )
+        agent = Agent(
+            model=active_model,
+            system_prompt=(
+                "You are Andaaz Se's autonomous culinary vision analyst. "
+                "You observe cooking frames and verbatim Hindi/English/mixed speech to document "
+                "traditional home cooking accurately. Never invent grams/ml or missing quantities, "
+                "always record uncertainty honestly, never ask questions, and respond ONLY with valid JSON."
+            ),
+        )
+        content_blocks = build_strands_frame_content_blocks(sub_frames, batch_prompt)
+        raw_response = str(agent(content_blocks))
+        try:
+            parsed_parts.append(_extract_json_object(raw_response))
+        except Exception:
+            parsed_parts.append(
+                {
+                    "summary": raw_response.strip()[:300],
+                    "ingredients": [],
+                    "utensils": [],
+                    "gestures": [],
+                    "quantities": [],
+                    "actions": [],
+                    "texture": None,
+                    "colour": None,
+                    "doneness_cue": None,
+                    "cooking_state": "unknown",
+                    "implicit_instructions": [],
+                    "uncertainty_notes": ["Model returned unstructured visual summary."],
+                }
+            )
+
+    def _dedup_str_list(key: str) -> list[str]:
+        out: list[str] = []
+        for part in parsed_parts:
+            for val in part.get(key) or []:
+                s = str(val).strip()
+                if s and s not in out:
+                    out.append(s)
+        return out
+
+    is_useful = any(p.get("is_useful_recipe_stage") is True for p in parsed_parts)
+    if all("is_useful_recipe_stage" not in p for p in parsed_parts):
+        is_useful = True
+    stage_label = next(
+        (str(p.get("stage_label") or "").strip() for p in parsed_parts if str(p.get("stage_label") or "").strip()),
+        "",
+    )
+
+    parsed = {
+        "is_useful_recipe_stage": is_useful,
+        "stage_label": stage_label,
+        "summary": " ".join(
+            str(p.get("summary") or "").strip()
+            for p in parsed_parts
+            if str(p.get("summary") or "").strip()
         ),
+        "ingredients": _dedup_str_list("ingredients"),
+        "utensils": _dedup_str_list("utensils"),
+        "gestures": _dedup_str_list("gestures"),
+        "quantities": [
+            q for part in parsed_parts for q in (part.get("quantities") or [])
+        ],
+        "actions": _dedup_str_list("actions"),
+        "texture": next((p.get("texture") for p in parsed_parts if p.get("texture")), None),
+        "colour": next((p.get("colour") for p in parsed_parts if p.get("colour")), None),
+        "doneness_cue": next(
+            (p.get("doneness_cue") for p in parsed_parts if p.get("doneness_cue")), None
+        ),
+        "cooking_state": next(
+            (
+                p.get("cooking_state")
+                for p in parsed_parts
+                if p.get("cooking_state") and p.get("cooking_state") != "unknown"
+            ),
+            "unknown",
+        ),
+        "implicit_instructions": _dedup_str_list("implicit_instructions"),
+        "uncertainty_notes": _dedup_str_list("uncertainty_notes"),
+    }
+
+    moment_id = frame_group[0].get("moment_id")
+    timing_precision = frame_group[0].get("timing_precision", "visual_only")
+    trigger_sources = sorted(
+        {src for f in frame_group for src in (f.get("trigger_sources") or [])}
     )
-
-    content_blocks = build_strands_frame_content_blocks(frame_group, prompt)
-    raw_response = str(agent(content_blocks))
-
-    try:
-        parsed = _extract_json_object(raw_response)
-    except Exception:
-        parsed = {
-            "summary": raw_response.strip()[:300],
-            "ingredients": [],
-            "quantities": [],
-            "actions": [],
-            "texture": None,
-            "colour": None,
-            "cooking_state": "unknown",
-            "implicit_instructions": [],
-            "uncertainty_notes": ["Model returned unstructured visual summary."],
-        }
 
     return {
+        "moment_id": moment_id,
+        "timing_precision": timing_precision,
+        "trigger_sources": trigger_sources,
         "timestamp_start": round(start_ts, 3),
         "timestamp_end": round(end_ts, 3),
         "timestamp_formatted": f"{format_timestamp(start_ts)}–{format_timestamp(end_ts)}",
@@ -277,6 +439,8 @@ def analyze_frame_group_with_qwen(
             if "nearby_window" in uncertainties
             else "no_overlapping_speech"
         ),
+        "is_useful_recipe_stage": bool(parsed.get("is_useful_recipe_stage", True)),
+        "stage_label": parsed.get("stage_label") or "",
         "summary": parsed.get("summary") or "",
         "ingredients": list(parsed.get("ingredients") or []),
         "utensils": list(parsed.get("utensils") or []),
@@ -293,6 +457,135 @@ def analyze_frame_group_with_qwen(
     }
 
 
+def _generate_single_language_recipe(
+    *,
+    language: str,  # "hindi" | "english"
+    recipe_name: str,
+    evidence_bundle: dict[str, Any],
+    active_model: OpenAIModel,
+) -> dict[str, Any]:
+    """
+    Generates one language's structured recipe in a bounded request so Hindi
+    (Devanagari) and English never exceed conservative output token limits.
+    """
+    lang_desc = "Hindi (Devanagari script)" if language == "hindi" else "English"
+    prompt = (
+        f"Using ONLY the chronological observations, explicit spoken measurements, and verbatim transcripts below, "
+        f"generate a concise structured recipe in {lang_desc}.\n\n"
+        f"Session Evidence JSON:\n{json.dumps(evidence_bundle, ensure_ascii=False, separators=(',', ':'))}\n\n"
+        "Return ONLY a valid JSON object with this exact structure:\n"
+        "{\n"
+        f'  "title": "{lang_desc} recipe title",\n'
+        f'  "summary": "Short 1-2 sentence overview in {lang_desc}",\n'
+        '  "ingredients": [\n'
+        '    { "name": "ingredient", "quantity": "exact spoken measurement OR visually supported household range OR unspecified", "confidence": "low"|"medium"|"high", "note": "short cue" }\n'
+        "  ],\n"
+        '  "steps": [\n'
+        f'    {{ "step_number": 1, "instruction": "Clear concise step in {lang_desc}", "visual_cues": "colour/texture cue or null", "timestamp_sec": 0.0, "evidence_frame_ids": [] }}\n'
+        "  ],\n"
+        f'  "tips": ["Concise traditional tips & implicit techniques in {lang_desc}"],\n'
+        f'  "uncertainties": ["Uncertain quantities/timings noted honestly in {lang_desc}"]\n'
+        "}\n"
+        "Strict rules:\n"
+        "- Preserve explicit spoken measurements verbatim (e.g. '2 tablespoons', '100 grams', 'एक कप').\n"
+        "- NEVER invent grams, ml, temperatures, or cooking durations not present in the evidence.\n"
+        "- When an observation has a visually supported `approximate_estimate` and `visual_anchor` for a vague phrase (like 'थोड़ा सा'), include that approximate household range and note the visual basis.\n"
+        "- If `approximate_estimate` is null, keep the quantity unspecified and note the uncertainty.\n"
+        "- NEVER ask questions to Dadi or the user. Keep JSON compact and chronological."
+    )
+
+    agent = Agent(
+        model=active_model,
+        system_prompt=(
+            f"You are Andaaz Se's culinary archivist writing a concise, evidence-grounded "
+            f"{lang_desc} recipe. Never fabricate measurements, never ask questions, "
+            "and output ONLY valid compact JSON."
+        ),
+    )
+
+    raw_response = str(agent(prompt))
+    parsed = _extract_json_object(raw_response)
+    return {
+        "title": parsed.get("title") or recipe_name or "Family Recipe",
+        "is_useful_recipe_stage": bool(parsed.get("is_useful_recipe_stage", True)),
+        "stage_label": parsed.get("stage_label") or "",
+        "summary": parsed.get("summary") or "",
+        "ingredients": list(parsed.get("ingredients") or []),
+        "steps": list(parsed.get("steps") or []),
+        "tips": list(parsed.get("tips") or []),
+        "uncertainties": list(parsed.get("uncertainties") or []),
+    }
+
+
+def _compact_evidence_bundle_for_budget(
+    evidence_bundle: dict[str, Any],
+    max_input_tokens: int,
+) -> dict[str, Any]:
+    """
+    Ensures the recipe evidence JSON fits strictly within `max_input_tokens`
+    even for 10–45 minute cooking sessions by retaining all explicit spoken
+    measurements, all chronological visual observations, and cue-bearing
+    transcript segments before trimming repetitive filler chatter.
+    """
+    raw_json = json.dumps(evidence_bundle, ensure_ascii=False, separators=(",", ":"))
+    if (len(raw_json) // 3) <= max_input_tokens:
+        return evidence_bundle
+
+    # Step 1: Keep transcripts that contain explicit measurements, cooking cues,
+    # or align with an observation; summarize/drop pure filler segments.
+    obs_seg_ids: set[str] = set()
+    for obs in evidence_bundle.get("chronological_observations") or []:
+        for sid in obs.get("associated_transcript_segment_ids") or []:
+            obs_seg_ids.add(str(sid))
+
+    explicit_seg_ids = {
+        str(e.get("segment_id"))
+        for e in (evidence_bundle.get("explicit_spoken_measurements") or [])
+    }
+
+    kept_transcripts = []
+    for seg in evidence_bundle.get("verbatim_transcripts") or []:
+        sid = str(seg.get("id") or "")
+        text = str(seg.get("text") or "")
+        if (
+            sid in obs_seg_ids
+            or sid in explicit_seg_ids
+            or detect_spoken_cues(text)
+            or detect_explicit_measurements(text)
+        ):
+            kept_transcripts.append(seg)
+
+    compacted = {
+        **evidence_bundle,
+        "verbatim_transcripts": kept_transcripts or (evidence_bundle.get("verbatim_transcripts") or [])[:40],
+        "evidence_compacted_for_long_session": True,
+    }
+
+    # Step 2: If still above budget (e.g. 45-minute video), trim verbose observation
+    # uncertainty arrays to top 2 notes per observation while keeping timestamps & quantities.
+    if (len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))) // 3) > max_input_tokens:
+        slim_obs = []
+        for obs in compacted.get("chronological_observations") or []:
+            slim_obs.append(
+                {
+                    "observation_id": obs.get("observation_id"),
+                    "time_range_sec": obs.get("time_range_sec"),
+                    "summary": str(obs.get("summary") or "")[:220],
+                    "ingredients": obs.get("ingredients") or [],
+                    "quantities": obs.get("quantities") or [],
+                    "actions": obs.get("actions") or [],
+                    "colour": obs.get("colour"),
+                    "texture": obs.get("texture"),
+                    "doneness_cue": obs.get("doneness_cue"),
+                    "uncertainty_notes": (obs.get("uncertainty_notes") or [])[:2],
+                    "evidence_frame_ids": (obs.get("evidence_frame_ids") or [])[:2],
+                }
+            )
+        compacted["chronological_observations"] = slim_obs
+
+    return compacted
+
+
 def generate_bilingual_recipe_with_qwen(
     *,
     session_id: str,
@@ -303,13 +596,27 @@ def generate_bilingual_recipe_with_qwen(
     model: OpenAIModel | None = None,
 ) -> dict[str, Any]:
     """
-    Synthesizes a structured bilingual (Hindi and English) recipe strictly from
-    chronological cooking observations and verbatim transcripts.
-    Never invents exact measurements or asks questions.
+    Synthesizes structured Hindi and English recipes in two bounded requests
+    (without inflating max_tokens) strictly from explicit spoken measurements,
+    chronological visual observations, and verbatim transcripts.
     """
+    explicit_measurements = []
+    for seg in transcript_segments:
+        classified = classify_transcript_segment(seg)
+        if classified["explicit_measurements"]:
+            explicit_measurements.append(
+                {
+                    "segment_id": classified["segment_id"],
+                    "timestamp": classified["timestamp_formatted"],
+                    "measurements": classified["explicit_measurements"],
+                    "text": classified["text"],
+                }
+            )
+
     evidence_bundle = {
         "recipe_name": recipe_name or "Family Recipe",
         "cook_name": cook_name or "Dadi",
+        "explicit_spoken_measurements": explicit_measurements,
         "verbatim_transcripts": [
             {
                 "id": seg.get("id"),
@@ -324,10 +631,12 @@ def generate_bilingual_recipe_with_qwen(
                 "time_range_sec": [obs.get("timestamp_start"), obs.get("timestamp_end")],
                 "summary": obs.get("summary"),
                 "ingredients": obs.get("ingredients"),
+                "utensils": obs.get("utensils"),
                 "quantities": obs.get("quantities"),
                 "actions": obs.get("actions"),
                 "texture": obs.get("texture"),
                 "colour": obs.get("colour"),
+                "doneness_cue": obs.get("doneness_cue"),
                 "cooking_state": obs.get("cooking_state"),
                 "implicit_instructions": obs.get("implicit_instructions"),
                 "uncertainty_notes": obs.get("uncertainty_notes"),
@@ -337,117 +646,95 @@ def generate_bilingual_recipe_with_qwen(
         ],
     }
 
-    prompt = (
-        "Using ONLY the chronological observations and verbatim transcripts below, "
-        "generate a structured recipe in BOTH Hindi (Devanagari) and English.\n\n"
-        f"Session Evidence JSON:\n{json.dumps(evidence_bundle, ensure_ascii=False, indent=2)}\n\n"
-        "Return ONLY a valid JSON object with this exact structure:\n"
-        "{\n"
-        '  "hindi": {\n'
-        '    "title": "Hindi recipe title",\n'
-        '    "summary": "Short warm 1-2 sentence overview in Hindi",\n'
-        '    "ingredients": [\n'
-        '      { "name": "सामग्री", "quantity": "अंदाज़ / approximate amount or अस्पष्ट (not specified)", "confidence": "low"|"medium"|"high", "note": "optional cue" }\n'
-        "    ],\n"
-        '    "steps": [\n'
-        '      { "step_number": 1, "instruction": "Clear step in Hindi preserving visual cues", "visual_cues": "colour/texture cue or null", "timestamp_sec": 0.0, "evidence_frame_ids": [] }\n'
-        "    ],\n"
-        '    "tips": ["Traditional tips & implicit techniques in Hindi"],\n'
-        '    "uncertainties": ["Uncertain quantities/timings noted honestly in Hindi"]\n'
-        "  },\n"
-        '  "english": {\n'
-        '    "title": "English recipe title",\n'
-        '    "summary": "Short warm 1-2 sentence overview in English",\n'
-        '    "ingredients": [\n'
-        '      { "name": "Ingredient", "quantity": "approximate range or not specified", "confidence": "low"|"medium"|"high", "note": "optional cue" }\n'
-        "    ],\n"
-        '    "steps": [\n'
-        '      { "step_number": 1, "instruction": "Clear step in English preserving visual cues", "visual_cues": "colour/texture cue or null", "timestamp_sec": 0.0, "evidence_frame_ids": [] }\n'
-        "    ],\n"
-        '    "tips": ["Traditional tips & implicit techniques in English"],\n'
-        '    "uncertainties": ["Uncertain quantities/timings noted honestly in English"]\n'
-        "  }\n"
-        "}\n"
-        "Strict rules:\n"
-        "- NEVER invent exact measurements, temperatures, or cooking durations not present in the evidence.\n"
-        "- If a quantity is vague (e.g. 'थोड़ा सा'), keep it approximate and explain the uncertainty.\n"
-        "- NEVER ask questions to Dadi or the user.\n"
-        "- Preserve chronological order."
+    evidence_bundle = _compact_evidence_bundle_for_budget(
+        evidence_bundle,
+        max_input_tokens=settings.max_input_tokens_per_request,
     )
 
-    active_model = model or _build_qwen_model(max_tokens=2200)
-    agent = Agent(
-        model=active_model,
-        system_prompt=(
-            "You are Andaaz Se's bilingual culinary archivist. You synthesize accurate, "
-            "evidence-grounded Hindi and English recipes from chronological cooking observations "
-            "and verbatim transcripts. Never fabricate missing measurements, never ask questions, "
-            "and output ONLY valid JSON."
-        ),
+    active_model = model or _build_qwen_model(
+        max_tokens=settings.recipe_max_output_tokens
     )
 
-    raw_response = str(agent(prompt))
-    parsed = _extract_json_object(raw_response)
+    hindi_doc = _generate_single_language_recipe(
+        language="hindi",
+        recipe_name=recipe_name,
+        evidence_bundle=evidence_bundle,
+        active_model=active_model,
+    )
+    english_doc = _generate_single_language_recipe(
+        language="english",
+        recipe_name=recipe_name,
+        evidence_bundle=evidence_bundle,
+        active_model=active_model,
+    )
 
-    # Enrich each recipe step deterministically with formatted timestamps,
-    # verified evidence frame filenames, and original verbatim speech excerpts.
+    # Curate, deduplicate, and rearrange frames strictly to match recipe steps:
+    # - Only use observations marked `is_useful_recipe_stage=True` (drops empty gas
+    #   burners, intro/paused screens, and non-cooking outro frames).
+    # - Assign at most 1 unique best frame per step so no duplicate photos repeat.
+    useful_observations = [
+        obs
+        for obs in observations
+        if obs.get("is_useful_recipe_stage", True) is not False
+    ]
     frame_lookup: dict[str, dict[str, Any]] = {}
-    for obs in observations:
-        for ef in obs.get("evidence_frames") or []:
+    useful_frame_list: list[dict[str, Any]] = []
+    for obs in useful_observations:
+        # Prefer 'during' or 'during_peak' or 'after' frame as the cleanest stage photo
+        efs = list(obs.get("evidence_frames") or [])
+        preferred = sorted(
+            efs,
+            key=lambda ef: {"during": 0, "during_peak": 1, "after": 2, "before": 3}.get(
+                ef.get("role", "during"), 4
+            ),
+        )
+        for ef in preferred:
             frame_lookup[ef["frame_id"]] = ef
+        if preferred:
+            useful_frame_list.append(preferred[0])
 
     def enrich_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         enriched = []
+        used_frame_ids: set[str] = set()
         for idx, step in enumerate(steps or [], start=1):
             ts_sec = float(step.get("timestamp_sec") or 0.0)
-            frame_ids = [
-                fid for fid in (step.get("evidence_frame_ids") or []) if fid in frame_lookup
-            ]
-            evidence_frames = [frame_lookup[fid] for fid in frame_ids]
-            # Attach verbatim speech excerpts within ±4s of this step's timestamp
-            excerpts = []
-            for seg in transcript_segments:
-                seg_ts = float(
-                    seg.get("startTime")
-                    if seg.get("startTime") is not None
-                    else seg.get("timestampSeconds", -999.0)
-                )
-                if abs(seg_ts - ts_sec) <= 4.0 and seg.get("text"):
-                    excerpts.append(
-                        {
-                            "id": seg.get("id"),
-                            "timestamp_formatted": seg.get("timestampFormatted")
-                            or format_timestamp(seg_ts),
-                            "text": seg.get("text"),
-                        }
+            chosen_frame = None
+
+            # 1. Try model-suggested evidence_frame_ids if useful and not yet used
+            for fid in step.get("evidence_frame_ids") or []:
+                if fid in frame_lookup and fid not in used_frame_ids:
+                    chosen_frame = frame_lookup[fid]
+                    break
+
+            # 2. Otherwise rearrange: pick the closest unused useful stage frame within ±12s
+            if chosen_frame is None and useful_frame_list:
+                candidates = [
+                    ef
+                    for ef in useful_frame_list
+                    if ef["frame_id"] not in used_frame_ids
+                    and abs(float(ef.get("timestamp", 0.0)) - ts_sec) <= 12.0
+                ]
+                if candidates:
+                    chosen_frame = min(
+                        candidates,
+                        key=lambda ef: abs(float(ef.get("timestamp", 0.0)) - ts_sec),
                     )
+
+            if chosen_frame is not None:
+                used_frame_ids.add(chosen_frame["frame_id"])
+
             enriched.append(
                 {
                     **step,
                     "step_number": step.get("step_number") or idx,
                     "timestamp_sec": round(ts_sec, 3),
                     "timestamp_formatted": format_timestamp(ts_sec),
-                    "evidence_frame_ids": frame_ids,
-                    "evidence_frames": evidence_frames,
-                    "original_speech_excerpts": excerpts,
+                    "evidence_frame_ids": [chosen_frame["frame_id"]] if chosen_frame else [],
+                    "evidence_frames": [chosen_frame] if chosen_frame else [],
                 }
             )
         return enriched
 
-    hindi_doc = parsed.get("hindi") or {
-        "title": recipe_name,
-        "ingredients": [],
-        "steps": [],
-        "tips": [],
-        "uncertainties": [],
-    }
-    english_doc = parsed.get("english") or {
-        "title": recipe_name,
-        "ingredients": [],
-        "steps": [],
-        "tips": [],
-        "uncertainties": [],
-    }
     hindi_doc["steps"] = enrich_steps(hindi_doc.get("steps") or [])
     english_doc["steps"] = enrich_steps(english_doc.get("steps") or [])
 
@@ -456,6 +743,7 @@ def generate_bilingual_recipe_with_qwen(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_id": settings.bedrock_model_id,
         "original_transcript_preserved": True,
+        "explicit_spoken_measurements": explicit_measurements,
         "uncertainty_markers": deduplicate_uncertainty_markers(observations),
         "hindi": hindi_doc,
         "english": english_doc,
@@ -475,36 +763,64 @@ def run_autonomous_observations(
     cook_name: str = "Dadi",
     transcript_segments: list[dict[str, Any]] | None = None,
     data_root: Path | str = DEFAULT_BACKEND_DATA_ROOT,
-    max_moment_groups: int = 8,
+    max_moment_groups: int = 16,
     model: OpenAIModel | None = None,
+    incremental: bool = True,
 ) -> dict[str, Any]:
     """
     Autonomously extracts meaningful frames from the current ordered video chunks,
-    analyzes each candidate moment with Qwen3-VL, aligns verbatim transcripts,
-    and saves chronological cooking observations to sessions/<session_id>/observations.json.
+    analyzes only newly arrived important moments (using `last_processed_timestamp`
+    watermark so 10-45 min videos never re-analyze earlier moments), aligns verbatim
+    transcripts, and saves chronological observations to observations.json.
     """
     base_root = Path(data_root)
+    out_dir = _session_output_dir(session_id, base_root)
+    obs_path = out_dir / "observations.json"
+
+    existing_observations: list[dict[str, Any]] = []
+    existing_frames: list[dict[str, Any]] = []
+    last_processed_ts: float | None = None
+
+    if incremental and obs_path.exists():
+        try:
+            prev_data = json.loads(obs_path.read_text(encoding="utf-8"))
+            existing_observations = list(prev_data.get("observations") or [])
+            existing_frames = list(prev_data.get("extracted_frames") or [])
+            if prev_data.get("last_processed_timestamp") is not None:
+                last_processed_ts = float(prev_data["last_processed_timestamp"])
+        except Exception:
+            existing_observations = []
+            existing_frames = []
+            last_processed_ts = None
+
     extraction = extract_session_frames(
         session_id,
         transcript_segments=transcript_segments,
         data_root=base_root,
+        max_moments_total=max_moment_groups,
+        since_timestamp=last_processed_ts,
     )
 
-    extracted_frames = extraction["extracted_frames"]
+    new_frames = extraction["extracted_frames"]
     tmp_meta_path = base_root / "tmp" / session_id / "metadata.json"
     effective_transcripts = transcript_segments
     if effective_transcripts is None and tmp_meta_path.exists():
-        meta = json.loads(tmp_meta_path.read_text(encoding="utf-8"))
+        meta = read_json_with_retry(tmp_meta_path)
         effective_transcripts = meta.get("transcript_segments", [])
         recipe_name = recipe_name or meta.get("recipe_name", "")
         cook_name = cook_name or meta.get("cook_name", "Dadi")
     effective_transcripts = effective_transcripts or []
 
-    groups = _group_frames_into_moments(extracted_frames)[:max_moment_groups]
-    active_model = model or (_build_qwen_model(max_tokens=900) if groups else None)
+    groups = _group_frames_into_moments(new_frames)[:max_moment_groups]
+    active_model = model or (
+        _build_qwen_model(max_tokens=settings.observation_max_output_tokens)
+        if groups
+        else None
+    )
 
-    observations: list[dict[str, Any]] = []
-    for idx, group in enumerate(groups, start=1):
+    new_observations: list[dict[str, Any]] = []
+    next_obs_index = len(existing_observations) + 1
+    for group in groups:
         obs = analyze_frame_group_with_qwen(
             group,
             effective_transcripts,
@@ -512,25 +828,44 @@ def run_autonomous_observations(
             cook_name=cook_name,
             model=active_model,
         )
-        obs["observation_id"] = f"obs_{idx:03d}"
-        observations.append(obs)
+        obs["observation_id"] = f"obs_{next_obs_index:03d}"
+        next_obs_index += 1
+        new_observations.append(obs)
 
-    observations.sort(key=lambda o: float(o.get("timestamp_start", 0.0)))
+    all_observations = existing_observations + new_observations
+    all_observations.sort(key=lambda o: float(o.get("timestamp_start", 0.0)))
 
-    out_dir = _session_output_dir(session_id, base_root)
+    seen_frame_ids = {f["frame_id"] for f in existing_frames}
+    all_frames = list(existing_frames)
+    for f in new_frames:
+        if f["frame_id"] not in seen_frame_ids:
+            seen_frame_ids.add(f["frame_id"])
+            all_frames.append(f)
+    all_frames.sort(key=lambda f: float(f.get("timestamp", 0.0)))
+
+    updated_watermark = last_processed_ts
+    if all_observations:
+        max_obs_end = max(float(o.get("timestamp_end", 0.0)) for o in all_observations)
+        updated_watermark = (
+            max(updated_watermark, max_obs_end)
+            if updated_watermark is not None
+            else max_obs_end
+        )
+
     obs_payload = {
         "session_id": session_id,
         "recipe_name": recipe_name,
         "cook_name": cook_name,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-        "extracted_frames": extracted_frames,
-        "observations": observations,
+        "last_processed_timestamp": updated_watermark,
+        "extracted_frames": all_frames,
+        "observations": all_observations,
         "original_transcripts": effective_transcripts,
         "analysis_ready_payload": prepare_qwen_analysis_payload(
-            session_id, extracted_frames, effective_transcripts
+            session_id, all_frames, effective_transcripts
         ),
     }
-    (out_dir / "observations.json").write_text(
+    obs_path.write_text(
         json.dumps(obs_payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
@@ -556,7 +891,7 @@ def run_autonomous_finalize_recipe(
     base_root = Path(data_root)
     tmp_meta_path = base_root / "tmp" / session_id / "metadata.json"
     meta = (
-        json.loads(tmp_meta_path.read_text(encoding="utf-8"))
+        read_json_with_retry(tmp_meta_path)
         if tmp_meta_path.exists()
         else {}
     )

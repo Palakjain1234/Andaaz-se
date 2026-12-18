@@ -3,12 +3,6 @@ import { formatTimestamp } from '../utils/formatTime.js';
 
 const DEFAULT_WS_URL = 'ws://localhost:4000/ws/transcribe';
 const WORKLET_MODULE_URL = '/audio/pcm-processor.js';
-
-/**
- * Streams 16 kHz mono signed 16-bit little-endian PCM audio from an existing
- * microphone MediaStream over WebSocket to the backend /ws/transcribe endpoint,
- * and manages partial + deduplicated final transcription results.
- */
 export function useLiveTranscription() {
   const wsRef = useRef(null);
   const audioContextRef = useRef(null);
@@ -187,10 +181,20 @@ export function useLiveTranscription() {
       setConnectionStatus('connecting');
 
       try {
-        const targetWsUrl = sessionId
-          ? `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}sessionId=${encodeURIComponent(
-              sessionId
-            )}`
+        const params = new URLSearchParams();
+        if (sessionId) {
+          params.set('sessionId', sessionId);
+        }
+        const currentOffsetSec = Math.max(
+          0,
+          Number(getTimestampRef.current?.() || 0)
+        );
+        if (currentOffsetSec > 0) {
+          params.set('offsetSec', String(currentOffsetSec));
+        }
+        const queryString = params.toString();
+        const targetWsUrl = queryString
+          ? `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}${queryString}`
           : wsUrl;
         const ws = new WebSocket(targetWsUrl);
         ws.binaryType = 'arraybuffer';
@@ -236,14 +240,34 @@ export function useLiveTranscription() {
 
                 if (!seenResultIdsRef.current.has(resultKey)) {
                   seenResultIdsRef.current.add(resultKey);
-                  const tsSeconds = getTimestampRef.current();
+                  const arrivalSeconds = getTimestampRef.current();
+                  const startTime =
+                    typeof payload.startTime === 'number' &&
+                      Number.isFinite(payload.startTime)
+                      ? payload.startTime
+                      : null;
+                  const endTime =
+                    typeof payload.endTime === 'number' &&
+                      Number.isFinite(payload.endTime)
+                      ? payload.endTime
+                      : null;
+                  const items = Array.isArray(payload.items)
+                    ? payload.items
+                    : [];
+                  const primarySeconds =
+                    startTime !== null ? Math.floor(startTime) : arrivalSeconds;
+
                   setFinalSegments((prev) => [
                     ...prev,
                     {
                       id: resultKey,
                       text,
-                      timestampSeconds: tsSeconds,
-                      timestampFormatted: formatTimestamp(tsSeconds),
+                      startTime,
+                      endTime,
+                      items,
+                      arrivalTimestampSeconds: arrivalSeconds,
+                      timestampSeconds: primarySeconds,
+                      timestampFormatted: formatTimestamp(primarySeconds),
                     },
                   ]);
                 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChefHat, CheckCircle2, Sparkles, UtensilsCrossed } from 'lucide-react';
+import { Video } from 'lucide-react';
 import CameraPreview from '../components/CameraPreview.jsx';
 import AudioRecorder from '../components/AudioRecorder.jsx';
 import TranscriptPanel from '../components/TranscriptPanel.jsx';
@@ -10,7 +10,6 @@ import { useCamera } from '../hooks/useCamera.js';
 import { useAudioRecorder } from '../hooks/useAudioRecorder.js';
 import { useLiveTranscription } from '../hooks/useLiveTranscription.js';
 import { useVideoRecorder } from '../hooks/useVideoRecorder.js';
-import { formatTimestamp } from '../utils/formatTime.js';
 
 const DEFAULT_API_BASE_URL = 'http://localhost:4000';
 
@@ -169,6 +168,15 @@ export default function CookingSession() {
     videoRecorder,
   ]);
 
+  const handlePauseSession = useCallback(() => {
+    videoRecorder.stopVideoRecording();
+    transcription.stopTranscription();
+    audio.stopRecording();
+    announce(
+      'Recording paused while dish simmers or boils. Click Resume Recording whenever you are ready.'
+    );
+  }, [announce, audio, transcription, videoRecorder]);
+
   const handleFinishSession = useCallback(async () => {
     setIsSessionFinished(true);
     setAnalysisStatus('processing');
@@ -205,13 +213,16 @@ export default function CookingSession() {
     announce('Started a new cooking session.');
   }, [announce, audio, camera, transcription, videoRecorder]);
 
-  const sessionStatus = isSessionFinished
-    ? { label: 'Session Finished', tone: 'finished' }
+  const isPaused =
+    !isSessionFinished && !audio.isRecording && audio.elapsedSeconds > 0;
+
+  const sessionSubtitle = isSessionFinished
+    ? 'Session finished — recipe ready below'
     : audio.isRecording
-      ? { label: 'Autonomous Recording Live', tone: 'recording' }
-      : camera.isCameraActive
-        ? { label: 'Ready to Start', tone: 'ready' }
-        : { label: 'Setting Up Kitchen', tone: 'idle' };
+      ? 'Hands-free documentation in progress...'
+      : isPaused
+        ? 'Paused while dish simmers or boils...'
+        : 'Ready for hands-free cooking documentation';
 
   return (
     <main className="session-main">
@@ -219,97 +230,67 @@ export default function CookingSession() {
         {liveAnnouncement}
       </div>
 
-      {/* Session Details Header Card */}
-      <section className="card session-details-card" aria-labelledby="cooking-session-heading">
-        <div className="session-intro-row">
-          <div>
-            <h1 id="cooking-session-heading" tabIndex={-1} className="page-title">
+      {/* Blush Cooking Session Banner matching the mobile mockup */}
+      <section
+        className="session-banner-card"
+        aria-labelledby="cooking-session-heading"
+      >
+        <div className="session-banner-left">
+          <div className="session-banner-icon" aria-hidden="true">
+            <Video size={20} />
+          </div>
+          <div className="session-banner-copy">
+            <h1
+              id="cooking-session-heading"
+              tabIndex={-1}
+              className="session-banner-title"
+            >
               Cooking Session
             </h1>
-            <p className="page-subtitle">
-              Hands-free autonomous documentation — start once and cook naturally while audio, video, observations, and bilingual recipes are captured automatically.
-            </p>
-          </div>
-
-          <div className={`session-status-badge tone-${sessionStatus.tone}`}>
-            <span
-              className={`dot ${sessionStatus.tone === 'recording' ? 'is-pulsing' : ''}`}
-              aria-hidden="true"
-            />
-            <span>{sessionStatus.label}</span>
+            <p className="session-banner-subtitle">{sessionSubtitle}</p>
           </div>
         </div>
 
-        <div className="session-fields-grid">
-          <div className="field-group">
-            <label htmlFor="recipe-name-input" className="field-label">
-              <UtensilsCrossed size={14} aria-hidden="true" />
-              <span>Recipe Name</span>
-            </label>
-            <input
-              id="recipe-name-input"
-              type="text"
-              className="text-input"
-              value={recipeName}
-              onChange={(e) => setRecipeName(e.target.value)}
-              placeholder="e.g., Gajar ka Halwa"
-              disabled={isSessionFinished || audio.isRecording}
-            />
-          </div>
-
-          <div className="field-group">
-            <label htmlFor="cook-name-input" className="field-label">
-              <ChefHat size={14} aria-hidden="true" />
-              <span>Cook&apos;s Name</span>
-            </label>
-            <input
-              id="cook-name-input"
-              type="text"
-              className="text-input"
-              value={cookName}
-              onChange={(e) => setCookName(e.target.value)}
-              placeholder="e.g., Dadi"
-              disabled={isSessionFinished || audio.isRecording}
-            />
-          </div>
+        {/* Compact inline dish & cook fields on desktop, tidy row below on mobile */}
+        <div className="session-banner-fields">
+          <input
+            id="recipe-name-input"
+            type="text"
+            className="banner-mini-input"
+            aria-label="Recipe Name"
+            value={recipeName}
+            onChange={(e) => setRecipeName(e.target.value)}
+            placeholder="Recipe name"
+            disabled={isSessionFinished || audio.isRecording}
+          />
+          <input
+            id="cook-name-input"
+            type="text"
+            className="banner-mini-input is-cook"
+            aria-label="Cook's Name"
+            value={cookName}
+            onChange={(e) => setCookName(e.target.value)}
+            placeholder="Cook"
+            disabled={isSessionFinished || audio.isRecording}
+          />
         </div>
+
+        <svg
+          className="session-banner-rays"
+          viewBox="0 0 36 44"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M8 8L18 15M4 22H16M8 36L18 29M18 4L24 12M18 40L24 32"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+        </svg>
       </section>
 
-      {/* Finished Session Summary */}
-      {isSessionFinished && (
-        <section className="card summary-banner" aria-labelledby="summary-heading">
-          <div className="summary-content">
-            <div className="summary-icon" aria-hidden="true">
-              <CheckCircle2 size={24} />
-            </div>
-            <div>
-              <h2 id="summary-heading" className="summary-title">
-                Session Recorded: {recipeName.trim() || 'Untitled Recipe'} by{' '}
-                {cookName.trim() || 'Family Cook'}
-              </h2>
-              <p className="summary-meta">
-                Recorded {formatTimestamp(audio.elapsedSeconds)} of continuous
-                audio &amp; video ({videoRecorder.uploadStats.uploadedCount}{' '}
-                video chunks uploaded, {observations.length} autonomous
-                observations). Original audio, video, and verbatim transcripts
-                are preserved as evidence.
-              </p>
-            </div>
-          </div>
-          <div className="summary-future-note">
-            <Sparkles size={15} aria-hidden="true" />
-            <span>
-              {analysisStatus === 'completed'
-                ? 'Hindi & English recipe ready below'
-                : analysisStatus === 'processing'
-                  ? 'Autonomous Qwen3-VL recipe pipeline running…'
-                  : 'Original session evidence saved locally'}
-            </span>
-          </div>
-        </section>
-      )}
-
-      {/* Automatically Generated Bilingual Recipe */}
+      {/* Automatically Generated Bilingual Recipe (shown once session ends) */}
       {isSessionFinished && (
         <RecipeView
           sessionId={sessionId}
@@ -320,7 +301,7 @@ export default function CookingSession() {
         />
       )}
 
-      {/* Primary Two-Column Studio Grid */}
+      {/* Mobile: exact vertical stack; Desktop: 2-column studio grid */}
       <div className="studio-grid">
         <div className="studio-primary-col">
           <CameraPreview
@@ -329,33 +310,25 @@ export default function CookingSession() {
             error={camera.error}
             canSwitchCamera={camera.canSwitchCamera}
             isRecording={audio.isRecording}
+            isPaused={isPaused}
+            elapsedSeconds={audio.elapsedSeconds}
             isSessionFinished={isSessionFinished}
-            shutterActive={false}
             onStartCamera={camera.startCamera}
             onSwitchCamera={camera.switchCamera}
-          />
-
-          <CookingControls
-            isRecording={audio.isRecording}
-            isAudioRequesting={audio.status === 'requesting'}
-            isSessionFinished={isSessionFinished}
-            onStartSession={handleStartSession}
-            onFinishSession={handleFinishSession}
-            onStartNewSession={handleStartNewSession}
           />
         </div>
 
         <div className="studio-secondary-col">
           <AudioRecorder
-            cookName={cookName}
             status={audio.status}
             error={audio.error}
             elapsedSeconds={audio.elapsedSeconds}
             isRecording={audio.isRecording}
+            isPaused={isPaused}
             isSessionFinished={isSessionFinished}
             segments={audio.segments}
             onStartRecording={handleStartSession}
-            onStopRecording={handleFinishSession}
+            onStopRecording={handlePauseSession}
           />
 
           <TranscriptPanel
@@ -369,13 +342,24 @@ export default function CookingSession() {
         </div>
       </div>
 
-      {/* Autonomous Chronological Observations Timeline */}
+      {/* Curated Key Cooking Moments Strip / Grid */}
       <AutonomousTimeline
         sessionId={sessionId}
         apiBaseUrl={apiBaseUrl}
         observations={observations}
         analysisStatus={analysisStatus}
         isRecording={audio.isRecording}
+      />
+
+      {/* Bottom Hero CTA + No Manual Photo Capture Note */}
+      <CookingControls
+        isRecording={audio.isRecording}
+        isPaused={isPaused}
+        isAudioRequesting={audio.status === 'requesting'}
+        isSessionFinished={isSessionFinished}
+        onStartSession={handleStartSession}
+        onFinishSession={handleFinishSession}
+        onStartNewSession={handleStartNewSession}
       />
     </main>
   );

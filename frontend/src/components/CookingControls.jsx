@@ -1,72 +1,58 @@
-import { CheckCircle2, Mic, RotateCcw } from 'lucide-react';
+import { Flag, Heart, Lightbulb, Mic, RotateCcw } from 'lucide-react';
 
 export default function CookingControls({
   isRecording,
+  isPaused,
   isAudioRequesting,
   isSessionFinished,
   onStartSession,
   onFinishSession,
   onStartNewSession,
 }) {
-  if (isSessionFinished) {
-    return (
-      <div className="controls-bar is-finished">
-        <div className="finished-bar-note">
-          <CheckCircle2 size={18} aria-hidden="true" />
-          <span>
-            Session completed safely. Camera and microphone have been released.
-          </span>
-        </div>
+  return (
+    <div className="session-cta-stack" role="group" aria-label="Cooking session actions">
+      {isSessionFinished ? (
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn-hero-pill"
           onClick={onStartNewSession}
         >
-          <RotateCcw size={16} aria-hidden="true" />
+          <RotateCcw size={18} aria-hidden="true" />
           <span>Start New Session</span>
         </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="controls-bar" role="group" aria-label="Cooking session controls">
-      <div className="controls-primary-group">
-        {!isRecording ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={onStartSession}
-            disabled={isAudioRequesting}
-          >
-            <Mic size={17} aria-hidden="true" />
-            <span>
-              {isAudioRequesting
-                ? 'Starting Session…'
-                : 'Start Cooking Session'}
-            </span>
-          </button>
-        ) : (
-          <div className="hands-free-indicator" aria-live="polite">
-            <span className="dot is-pulsing" aria-hidden="true" />
-            <span>
-              Hands-free mode active — recording audio, video &amp; observations
-              automatically
-            </span>
-          </div>
-        )}
-      </div>
-
-      {isRecording && (
+      ) : isRecording || isPaused ? (
         <button
           type="button"
-          className="btn btn-stop"
+          className="btn-hero-pill"
           onClick={onFinishSession}
         >
-          <CheckCircle2 size={17} aria-hidden="true" />
+          <Flag size={18} aria-hidden="true" />
           <span>Finish Cooking Session</span>
         </button>
+      ) : (
+        <button
+          type="button"
+          className="btn-hero-pill"
+          onClick={onStartSession}
+          disabled={isAudioRequesting}
+        >
+          <Mic size={18} aria-hidden="true" />
+          <span>
+            {isAudioRequesting ? 'Starting Session…' : 'Start Cooking Session'}
+          </span>
+        </button>
       )}
+
+      <div className="no-manual-pill">
+        <Lightbulb size={15} className="no-manual-bulb" aria-hidden="true" />
+        <span>No manual photo capture needed!</span>
+        <Heart
+          size={13}
+          fill="currentColor"
+          className="no-manual-heart"
+          aria-hidden="true"
+        />
+      </div>
     </div>
   );
 }

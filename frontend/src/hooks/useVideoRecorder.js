@@ -234,6 +234,10 @@ export function useVideoRecorder() {
               transcript_segments: transcriptSegments.map((seg) => ({
                 id: seg.id,
                 text: seg.text,
+                startTime: seg.startTime ?? null,
+                endTime: seg.endTime ?? null,
+                items: Array.isArray(seg.items) ? seg.items : [],
+                arrivalTimestampSeconds: seg.arrivalTimestampSeconds ?? null,
                 timestampSeconds: seg.timestampSeconds,
                 timestampFormatted: seg.timestampFormatted,
               })),

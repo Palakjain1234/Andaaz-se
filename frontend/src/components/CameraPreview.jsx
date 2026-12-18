@@ -1,10 +1,15 @@
+import { useRef } from 'react';
 import {
   AlertCircle,
   Camera,
   CameraOff,
+  Clock,
+  Maximize2,
   RefreshCw,
   SwitchCamera,
+  Video,
 } from 'lucide-react';
+import { formatTimestamp } from '../utils/formatTime.js';
 
 export default function CameraPreview({
   videoRef,
@@ -12,20 +17,36 @@ export default function CameraPreview({
   error,
   canSwitchCamera,
   isRecording,
+  isPaused = false,
+  elapsedSeconds = 0,
   isSessionFinished,
-  shutterActive,
   onStartCamera,
   onSwitchCamera,
 }) {
+  const viewportRef = useRef(null);
   const isActive = status === 'active';
   const isRequesting = status === 'requesting';
-  const hasError = status === 'denied' || status === 'error' || status === 'unsupported';
+  const hasError =
+    status === 'denied' || status === 'error' || status === 'unsupported';
+
+  const handleToggleFullscreen = () => {
+    const el = viewportRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      el.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   return (
-    <section className="card camera-card" aria-labelledby="camera-section-title">
+    <section
+      className="card camera-card"
+      aria-labelledby="camera-section-title"
+    >
       <div className="card-header">
         <div className="card-title-group">
-          <Camera size={18} className="card-icon" aria-hidden="true" />
+          <Video size={18} className="card-icon" aria-hidden="true" />
           <h2 id="camera-section-title" className="card-title">
             Live Kitchen View
           </h2>
@@ -35,29 +56,37 @@ export default function CameraPreview({
           {canSwitchCamera && !isSessionFinished && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn-icon-subtle"
               onClick={onSwitchCamera}
+              aria-label="Switch camera"
+              title="Switch camera"
             >
               <SwitchCamera size={16} aria-hidden="true" />
-              <span>Switch Camera</span>
             </button>
           )}
 
-          {!isActive && !isSessionFinished && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onStartCamera()}
-              disabled={isRequesting}
-            >
-              <Camera size={16} aria-hidden="true" />
-              <span>{isRequesting ? 'Starting…' : 'Enable Camera'}</span>
-            </button>
+          {isActive ? (
+            <span className="status-pill is-camera-live">
+              <span className="dot" aria-hidden="true" />
+              <span>Camera Live</span>
+            </span>
+          ) : (
+            !isSessionFinished && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onStartCamera()}
+                disabled={isRequesting}
+              >
+                <Camera size={15} aria-hidden="true" />
+                <span>{isRequesting ? 'Starting…' : 'Enable Camera'}</span>
+              </button>
+            )
           )}
         </div>
       </div>
 
-      <div className="camera-viewport">
+      <div ref={viewportRef} className="camera-viewport">
         <video
           ref={videoRef}
           className={`camera-video ${isActive ? 'is-visible' : 'is-hidden'}`}
@@ -67,21 +96,16 @@ export default function CameraPreview({
           aria-label="Live camera preview of the cooking area"
         />
 
-        {shutterActive && <div className="shutter-flash" aria-hidden="true" />}
-
         {isActive && (
-          <div className="camera-overlay-badges">
-            <span className="overlay-pill is-live">
-              <span className="dot" aria-hidden="true" />
-              Camera Live
-            </span>
-            {isRecording && (
-              <span className="overlay-pill is-recording">
-                <span className="dot is-pulsing" aria-hidden="true" />
-                Recording Audio
-              </span>
-            )}
-          </div>
+          <button
+            type="button"
+            className="camera-expand-btn"
+            onClick={handleToggleFullscreen}
+            aria-label="Toggle fullscreen kitchen view"
+            title="Fullscreen"
+          >
+            <Maximize2 size={15} aria-hidden="true" />
+          </button>
         )}
 
         {!isActive && (
@@ -89,18 +113,17 @@ export default function CameraPreview({
             {isSessionFinished ? (
               <>
                 <div className="placeholder-icon-ring">
-                  <CameraOff size={26} aria-hidden="true" />
+                  <CameraOff size={24} aria-hidden="true" />
                 </div>
                 <p className="placeholder-heading">Camera turned off safely</p>
                 <p className="placeholder-copy">
-                  Your cooking session has finished and camera resources have been
-                  released.
+                  Session completed and camera resources have been released.
                 </p>
               </>
             ) : hasError ? (
               <>
                 <div className="placeholder-icon-ring is-warning">
-                  <AlertCircle size={26} aria-hidden="true" />
+                  <AlertCircle size={24} aria-hidden="true" />
                 </div>
                 <p className="placeholder-heading">
                   {status === 'denied'
@@ -115,10 +138,10 @@ export default function CameraPreview({
                 {status !== 'unsupported' && (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn btn-primary btn-sm"
                     onClick={() => onStartCamera()}
                   >
-                    <RefreshCw size={16} aria-hidden="true" />
+                    <RefreshCw size={15} aria-hidden="true" />
                     <span>Try Again</span>
                   </button>
                 )}
@@ -126,38 +149,63 @@ export default function CameraPreview({
             ) : isRequesting ? (
               <>
                 <div className="placeholder-icon-ring">
-                  <Camera size={26} aria-hidden="true" />
+                  <Camera size={24} aria-hidden="true" />
                 </div>
                 <p className="placeholder-heading">Requesting camera access…</p>
-                <p className="placeholder-copy">
-                  Please allow camera permission in your browser prompt to preview
-                  the stove or prep counter.
-                </p>
               </>
             ) : (
               <>
                 <div className="placeholder-icon-ring">
-                  <Camera size={26} aria-hidden="true" />
+                  <Camera size={24} aria-hidden="true" />
                 </div>
                 <p className="placeholder-heading">
                   Point the camera at the cooking area
                 </p>
-                <p className="placeholder-copy">
-                  Use one steady view to capture colour, roasting texture, and key
-                  moments as the recipe unfolds.
-                </p>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-primary btn-sm"
                   onClick={() => onStartCamera()}
                 >
-                  <Camera size={16} aria-hidden="true" />
+                  <Camera size={15} aria-hidden="true" />
                   <span>Start Camera Preview</span>
                 </button>
               </>
             )}
           </div>
         )}
+      </div>
+
+      {/* Footer status bar matching the mobile design */}
+      <div className="camera-footer-bar">
+        <div className="camera-footer-status">
+          <span
+            className={`dot ${
+              isRecording
+                ? 'is-pulsing is-red'
+                : isPaused
+                  ? 'is-amber'
+                  : 'is-muted'
+            }`}
+            aria-hidden="true"
+          />
+          <span>
+            {isRecording
+              ? 'Recording...'
+              : isPaused
+                ? 'Paused (Simmering)'
+                : isSessionFinished
+                  ? 'Session Completed'
+                  : 'Ready to record'}
+          </span>
+        </div>
+
+        <div
+          className="camera-footer-timer"
+          aria-label={`Session duration ${formatTimestamp(elapsedSeconds)}`}
+        >
+          <Clock size={14} aria-hidden="true" />
+          <span>{formatTimestamp(elapsedSeconds)}</span>
+        </div>
       </div>
     </section>
   );

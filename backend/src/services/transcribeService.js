@@ -154,15 +154,45 @@ export function createTranscribeSession({
 
         if (event.TranscriptEvent?.Transcript?.Results) {
           for (const result of event.TranscriptEvent.Transcript.Results) {
-            const text = result.Alternatives?.[0]?.Transcript?.trim() || '';
+            const alt = result.Alternatives?.[0];
+            const text = alt?.Transcript?.trim() || '';
             if (!text) continue;
+
+            const rawItems = Array.isArray(alt?.Items) ? alt.Items : [];
+            const items = rawItems
+              .filter((item) => item && typeof item.Content === 'string')
+              .map((item) => ({
+                content: item.Content,
+                type: item.Type || 'pronunciation',
+                startTime:
+                  typeof item.StartTime === 'number' &&
+                  Number.isFinite(item.StartTime)
+                    ? item.StartTime
+                    : null,
+                endTime:
+                  typeof item.EndTime === 'number' &&
+                  Number.isFinite(item.EndTime)
+                    ? item.EndTime
+                    : null,
+                confidence:
+                  typeof item.Confidence === 'number' ? item.Confidence : null,
+              }));
 
             onTranscript?.({
               resultId: result.ResultId,
               isPartial: Boolean(result.IsPartial),
               text,
-              startTime: result.StartTime ?? null,
-              endTime: result.EndTime ?? null,
+              startTime:
+                typeof result.StartTime === 'number' &&
+                Number.isFinite(result.StartTime)
+                  ? result.StartTime
+                  : null,
+              endTime:
+                typeof result.EndTime === 'number' &&
+                Number.isFinite(result.EndTime)
+                  ? result.EndTime
+                  : null,
+              items,
             });
           }
           continue;

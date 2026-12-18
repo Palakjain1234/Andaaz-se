@@ -51,6 +51,7 @@ export function useAudioRecorder({ onClipSaved } = {}) {
   const segmentStartSecondsRef = useRef(0);
   const accumulatedMsRef = useRef(0);
   const segmentUrlsRef = useRef([]);
+  const clipCountRef = useRef(0);
   const isStartingRef = useRef(false);
 
   const [status, setStatus] = useState('idle'); // 'idle' | 'requesting' | 'recording' | 'stopped' | 'denied' | 'error' | 'unsupported'
@@ -158,21 +159,22 @@ export function useAudioRecorder({ onClipSaved } = {}) {
           const endedAtSeconds = Math.floor(accumulatedMsRef.current / 1000);
           const startedAtSeconds = segmentStartSecondsRef.current;
 
-          setSegments((prev) => {
-            const clipIndex = prev.length;
-            const nextSegment = {
-              id: `audio-${Date.now()}-${clipIndex + 1}`,
-              clipIndex,
-              blob,
-              url,
-              mimeType: resolvedMime,
-              startedAtSeconds,
-              endedAtSeconds,
-              sizeBytes: blob.size,
-            };
-            onClipSavedRef.current?.(nextSegment);
-            return [...prev, nextSegment];
-          });
+          const clipIndex = clipCountRef.current;
+          clipCountRef.current += 1;
+          const nextSegment = {
+            id: `audio-${Date.now()}-${clipIndex + 1}`,
+            clipIndex,
+            blob,
+            url,
+            mimeType: resolvedMime,
+            startedAtSeconds,
+            endedAtSeconds,
+            sizeBytes: blob.size,
+          };
+
+          setSegments((prev) => [...prev, nextSegment]);
+          // Side effect strictly outside React state updater so StrictMode never uploads twice
+          onClipSavedRef.current?.(nextSegment);
         }
         currentChunksRef.current = [];
       };
@@ -244,6 +246,7 @@ export function useAudioRecorder({ onClipSaved } = {}) {
     currentChunksRef.current = [];
     accumulatedMsRef.current = 0;
     activeStartMsRef.current = null;
+    clipCountRef.current = 0;
     setElapsedSeconds(0);
     setSegments([]);
     setError(null);

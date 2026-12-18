@@ -1,10 +1,12 @@
-import { Clock, Eye, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Image as ImageIcon } from 'lucide-react';
 import { formatTimestamp } from '../utils/formatTime.js';
 
 /**
- * Read-only chronological timeline of cooking observations generated
- * automatically by local frame extraction + Qwen3-VL visual analysis.
- * Requires zero manual photo capture or user input.
+ * Compact, visual-first Key Cooking Moments card matching the mobile design:
+ * - Shows a crisp 3-column thumbnail strip (timestamp + short label)
+ * - "View All →" toggles the full curated grid on mobile or desktop
+ * - Automatically hides waste frames (empty gas burners, paused screens)
  */
 export default function AutonomousTimeline({
   sessionId,
@@ -13,7 +15,16 @@ export default function AutonomousTimeline({
   analysisStatus = 'idle',
   isRecording = false,
 }) {
+  const [showAll, setShowAll] = useState(false);
   const base = apiBaseUrl.replace(/\/$/, '');
+
+  const curatedObservations = observations.filter(
+    (obs) => obs.is_useful_recipe_stage !== false
+  );
+
+  const visibleObservations = showAll
+    ? curatedObservations
+    : curatedObservations.slice(0, 6);
 
   return (
     <section
@@ -22,143 +33,85 @@ export default function AutonomousTimeline({
     >
       <div className="card-header">
         <div className="card-title-group">
-          <Eye size={18} className="card-icon" aria-hidden="true" />
-          <div>
-            <h2 id="autonomous-timeline-title" className="card-title">
-              Autonomous Cooking Observations
-            </h2>
-            <p className="card-subtitle">
-              Automatically extracted visual moments, ingredients, textures &amp;
-              speech alignment
-            </p>
-          </div>
+          <ImageIcon size={18} className="card-icon" aria-hidden="true" />
+          <h2 id="autonomous-timeline-title" className="card-title">
+            Key Cooking Moments
+          </h2>
         </div>
 
-        <span className="count-pill">
-          {analysisStatus === 'observing' || analysisStatus === 'processing'
-            ? 'Analyzing…'
-            : `${observations.length} ${
-                observations.length === 1 ? 'observation' : 'observations'
-              }`}
-        </span>
+        {curatedObservations.length > 3 ? (
+          <button
+            type="button"
+            className="moments-view-all-btn"
+            onClick={() => setShowAll((prev) => !prev)}
+          >
+            <span>{showAll ? 'Show Less' : 'View All'}</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="moments-status-hint">
+            {analysisStatus === 'observing' || analysisStatus === 'processing'
+              ? 'Analyzing…'
+              : curatedObservations.length > 0
+                ? `${curatedObservations.length} captured`
+                : 'Auto'}
+          </span>
+        )}
       </div>
 
-      {observations.length === 0 ? (
+      {curatedObservations.length === 0 ? (
         <div className="timeline-empty">
-          <p className="timeline-empty-title">
-            {isRecording
-              ? 'Watching & listening automatically…'
-              : 'Observations will appear automatically'}
-          </p>
           <p className="timeline-empty-copy">
-            No manual photo capture needed. Andaaz Se continuously records the
-            cooking session, extracts key moments, and analyzes ingredients,
-            actions, colour, and texture automatically in the background.
+            {isRecording
+              ? 'Capturing key cooking stages automatically…'
+              : 'Key moments like grating, stirring, and adding milk will appear here automatically.'}
           </p>
         </div>
       ) : (
-        <ol className="observation-grid" role="list">
-          {observations.map((obs, index) => {
+        <ol
+          className={`moments-strip ${showAll ? 'is-expanded' : ''}`}
+          role="list"
+        >
+          {visibleObservations.map((obs, index) => {
             const startLabel = formatTimestamp(
               Math.floor(obs.timestamp_start || 0)
             );
-            const endLabel = formatTimestamp(Math.floor(obs.timestamp_end || 0));
-            const primaryFrame = obs.evidence_frames?.[0];
-            const frameUrl = primaryFrame?.filename
+            const preferredFrame =
+              obs.evidence_frames?.find((f) => f.role === 'during') ||
+              obs.evidence_frames?.find((f) => f.role === 'after') ||
+              obs.evidence_frames?.[0];
+            const frameUrl = preferredFrame?.filename
               ? `${base}/api/video-sessions/${encodeURIComponent(
                   sessionId
-                )}/frames/${encodeURIComponent(primaryFrame.filename)}`
+                )}/frames/${encodeURIComponent(preferredFrame.filename)}`
               : null;
+
+            const stageHeading =
+              obs.stage_label?.trim() ||
+              (obs.cooking_state && obs.cooking_state !== 'unknown'
+                ? obs.cooking_state
+                : `Stage ${index + 1}`);
 
             return (
               <li
                 key={obs.observation_id || `obs-${index}`}
-                className="observation-card"
+                className="moment-mini-card"
               >
-                {frameUrl && (
-                  <div className="photo-frame">
+                <div className="moment-thumb-wrap">
+                  {frameUrl ? (
                     <img
                       src={frameUrl}
-                      alt={
-                        obs.summary ||
-                        `Automatic cooking observation at ${startLabel}`
-                      }
-                      className="photo-img"
+                      alt={stageHeading}
+                      className="moment-thumb-img"
                       loading="lazy"
                     />
-                    <span className="photo-timestamp">
-                      <Clock size={12} aria-hidden="true" />
-                      <span>
-                        {startLabel}–{endLabel}
-                      </span>
-                    </span>
-                  </div>
-                )}
-
-                <div className="observation-body">
-                  <div className="observation-meta-row">
-                    <span className="stage-index">
-                      Moment {index + 1} · {obs.cooking_state || 'cooking'}
-                    </span>
-                    <span className="observation-evidence-count">
-                      {obs.evidence_frame_ids?.length || 0} frames
-                    </span>
-                  </div>
-
-                  {obs.summary && (
-                    <p className="observation-summary">{obs.summary}</p>
+                  ) : (
+                    <div className="moment-thumb-fallback" aria-hidden="true" />
                   )}
-
-                  {obs.original_transcripts?.length > 0 && (
-                    <blockquote className="observation-speech">
-                      “{obs.original_transcripts.map((t) => t.text).join(' ')}”
-                    </blockquote>
-                  )}
-
-                  <div className="observation-tags">
-                    {(obs.ingredients || []).map((item) => (
-                      <span key={`ing-${item}`} className="obs-tag is-ingredient">
-                        {item}
-                      </span>
-                    ))}
-                    {(obs.actions || []).map((act) => (
-                      <span key={`act-${act}`} className="obs-tag is-action">
-                        {act}
-                      </span>
-                    ))}
-                    {obs.colour && (
-                      <span className="obs-tag is-cue">Colour: {obs.colour}</span>
-                    )}
-                    {obs.texture && (
-                      <span className="obs-tag is-cue">
-                        Texture: {obs.texture}
-                      </span>
-                    )}
-                  </div>
-
-                  {obs.quantities?.length > 0 && (
-                    <ul className="observation-quantities">
-                      {obs.quantities.map((q, qIdx) => (
-                        <li key={`q-${qIdx}`}>
-                          <strong>{q.ingredient}:</strong>{' '}
-                          {q.approximate_estimate || q.raw_phrase || 'Approximate'}
-                          {q.confidence && (
-                            <span className="obs-confidence">
-                              {' '}
-                              ({q.confidence} confidence)
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {obs.uncertainty_notes?.length > 0 && (
-                    <p className="observation-uncertainty">
-                      <Sparkles size={12} aria-hidden="true" />
-                      <span>{obs.uncertainty_notes[0]}</span>
-                    </p>
-                  )}
+                </div>
+                <div className="moment-mini-meta">
+                  <span className="moment-mini-time">{startLabel}</span>
+                  <span className="moment-mini-label">{stageHeading}</span>
                 </div>
               </li>
             );

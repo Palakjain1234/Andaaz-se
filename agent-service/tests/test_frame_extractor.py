@@ -8,7 +8,12 @@ import unittest
 import cv2
 import numpy as np
 
-from app.frame_extractor import detect_spoken_cues, extract_session_frames
+from app.frame_extractor import (
+    detect_spoken_cues,
+    extract_session_frames,
+    locate_spoken_cue_events,
+)
+from app.cooking_agent import _group_frames_into_moments
 from app.analysis_interface import (
     build_strands_frame_content_blocks,
     prepare_qwen_analysis_payload,
@@ -72,6 +77,138 @@ class TestFrameExtractorStage2(unittest.TestCase):
         self.assertIn("spoken_ingredient_addition", cues_en)
         self.assertIn("spoken_cooking_transition", cues_en)
         self.assertIn("spoken_timing_texture", cues_en)
+
+    def test_word_level_phrase_alignment_in_long_25s_utterance_and_fallback(self):
+        # 1. Long 25-second utterance with "थोड़ा सा" in the middle at 18.2s (plus punctuation)
+        long_seg_with_words = {
+            "id": "seg-25s",
+            "text": "पहले गाजर ग्रेट करें, फिर कड़ाही में थोड़ा सा घी डालें और आधा कप दूध मिलाएं।",
+            "startTime": 5.0,
+            "endTime": 30.0,
+            "timestampSeconds": 5,
+            "items": [
+                {"content": "पहले", "type": "pronunciation", "startTime": 5.0, "endTime": 5.5},
+                {"content": "गाजर", "type": "pronunciation", "startTime": 5.6, "endTime": 6.1},
+                {"content": ",", "type": "punctuation", "startTime": None, "endTime": None},
+                {"content": "थोड़ा", "type": "pronunciation", "startTime": 18.2, "endTime": 18.6},
+                {"content": "सा", "type": "pronunciation", "startTime": 18.6, "endTime": 19.0},
+                {"content": "घी", "type": "pronunciation", "startTime": 19.1, "endTime": 19.5},
+                {"content": "डालें", "type": "pronunciation", "startTime": 19.6, "endTime": 20.1},
+                {"content": "आधा", "type": "pronunciation", "startTime": 24.4, "endTime": 24.9},
+                {"content": "।", "type": "punctuation", "startTime": None, "endTime": None},
+            ],
+        }
+        events = locate_spoken_cue_events(long_seg_with_words)
+        thoda_ev = next((e for e in events if e.get("phrase") == "थोड़ा सा"), None)
+        aadha_ev = next((e for e in events if e.get("phrase") == "आधा"), None)
+        self.assertIsNotNone(thoda_ev)
+        self.assertEqual(thoda_ev["timestamp"], 18.2)
+        self.assertEqual(thoda_ev["timing_precision"], "word_level")
+        self.assertIsNotNone(aadha_ev)
+        self.assertEqual(aadha_ev["timestamp"], 24.4)
+        self.assertEqual(aadha_ev["timing_precision"], "word_level")
+
+        # 2. Historical segment without word-level items (regression reference: session-1797612742955-7l4crn)
+        # Must fall back to segment-level timing and explicitly mark approximate_segment_level
+        historical_seg = {
+            "id": "b444f69e-3129-4331-9040-fdc86a2fb58a",
+            "text": "फिर एक मस्त सी लोहे की कढ़ाई लेकर उसमें थोड़ा सा घी ग्रेटेड गाजर को अच्छे से पकाएंगे।",
+            "timestampSeconds": 31,
+            "timestampFormatted": "00:31",
+        }
+        fallback_events = locate_spoken_cue_events(historical_seg)
+        self.assertGreaterEqual(len(fallback_events), 1)
+        for ev in fallback_events:
+            self.assertEqual(ev["timing_precision"], "approximate_segment_level")
+            self.assertEqual(ev["timestamp"], 31.0)
+            self.assertIsNone(ev["phrase"])
+
+    def test_moment_id_keeps_separate_cooking_events_separate_even_within_4_5s(self):
+        frames = [
+            {"frame_id": "frame_0001", "moment_id": "moment_001", "timestamp": 10.0, "role": "before"},
+            {"frame_id": "frame_0002", "moment_id": "moment_001", "timestamp": 11.5, "role": "during"},
+            {"frame_id": "frame_0003", "moment_id": "moment_002", "timestamp": 13.5, "role": "before"},
+            {"frame_id": "frame_0004", "moment_id": "moment_002", "timestamp": 15.0, "role": "during"},
+        ]
+        groups = _group_frames_into_moments(frames)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual([f["frame_id"] for f in groups[0]], ["frame_0001", "frame_0002"])
+        self.assertEqual([f["frame_id"] for f in groups[1]], ["frame_0003", "frame_0004"])
+
+    def test_phrase_to_frame_matching_uses_word_level_timestamp(self):
+        with tempfile.TemporaryDirectory(prefix="andaaz_word_align_") as tmp_dir:
+            data_root = Path(tmp_dir)
+            session_id = "session-word-align"
+            tmp_session = data_root / "tmp" / session_id
+            chunks_dir = tmp_session / "chunks"
+            chunks_dir.mkdir(parents=True, exist_ok=True)
+
+            vid = tmp_session / "src.mp4"
+            _create_synthetic_cooking_video(vid, fps=10, duration_sec=10)
+            chunk_file = chunks_dir / "chunk_000000.webm"
+            chunk_file.write_bytes(vid.read_bytes())
+            vid.unlink()
+
+            transcripts = [
+                {
+                    "id": "seg-word-01",
+                    "text": "पहले गाजर भूनें फिर थोड़ा सा चीनी डालें।",
+                    "startTime": 1.0,
+                    "endTime": 9.5,
+                    "timestampSeconds": 1,
+                    "items": [
+                        {"content": "पहले", "type": "pronunciation", "startTime": 1.0, "endTime": 1.4},
+                        {"content": "थोड़ा", "type": "pronunciation", "startTime": 6.0, "endTime": 6.4},
+                        {"content": "सा", "type": "pronunciation", "startTime": 6.4, "endTime": 6.8},
+                        {"content": "चीनी", "type": "pronunciation", "startTime": 6.9, "endTime": 7.4},
+                        {"content": "।", "type": "punctuation", "startTime": None, "endTime": None},
+                    ],
+                }
+            ]
+            (tmp_session / "metadata.json").write_text(
+                json.dumps(
+                    {
+                        "session_id": session_id,
+                        "status": "finalized",
+                        "assembled_video_path": None,
+                        "chunks": {
+                            "0": {
+                                "sequence_number": 0,
+                                "start_timestamp": 0.0,
+                                "end_timestamp": 10.0,
+                                "relative_path": "chunks/chunk_000000.webm",
+                            }
+                        },
+                        "transcript_segments": transcripts,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            res = extract_session_frames(
+                session_id,
+                transcript_segments=transcripts,
+                data_root=data_root,
+            )
+            word_frames = [
+                f
+                for f in res["extracted_frames"]
+                if f.get("timing_precision") == "word_level"
+                and "spoken_vague_quantity" in f.get("trigger_sources", [])
+            ]
+            self.assertGreaterEqual(len(word_frames), 1)
+            # Frames must be anchored near t=6.0s (within before/after window), NOT at endTime 9.5s
+            self.assertTrue(
+                any(3.8 <= f["timestamp"] <= 8.5 for f in word_frames),
+                f"Expected frame near 6.0s, got {[f['timestamp'] for f in word_frames]}",
+            )
+            self.assertTrue(
+                all(f.get("moment_id") for f in res["extracted_frames"])
+            )
+            self.assertTrue(
+                any(f["association_uncertainty"] == "word_level_match" for f in word_frames)
+            )
 
     def test_ordered_chunks_adaptive_extraction_and_non_invented_transcripts(self):
         with tempfile.TemporaryDirectory(prefix="andaaz_stage2_test_") as tmp_dir:

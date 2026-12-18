@@ -38,44 +38,38 @@ function RecipeColumn({ langLabel, data, sessionId, apiBaseUrl }) {
         <div className="recipe-section">
           <h4 className="recipe-section-heading">Method</h4>
           <ol className="recipe-steps-list">
-            {data.steps.map((step, idx) => (
-              <li key={`step-${idx}`} className="recipe-step-item">
-                <div className="recipe-step-meta">
-                  {step.timestamp_formatted && (
-                    <span className="recipe-step-time">
-                      <Clock size={11} aria-hidden="true" />
-                      <span>{step.timestamp_formatted}</span>
-                    </span>
-                  )}
-                </div>
-                <p className="recipe-step-text">{step.instruction}</p>
-                {step.visual_cues && (
-                  <p className="recipe-step-cue">Visual cue: {step.visual_cues}</p>
-                )}
-                {step.original_speech_excerpts?.length > 0 && (
-                  <blockquote className="recipe-step-speech">
-                    “{step.original_speech_excerpts.map((e) => e.text).join(' ')}”
-                  </blockquote>
-                )}
-                {sessionId && base && step.evidence_frames?.length > 0 && (
-                  <div className="recipe-step-thumbs">
-                    {step.evidence_frames.slice(0, 2).map((ef) => (
+            {data.steps.map((step, idx) => {
+              const bestFrame = step.evidence_frames?.[0];
+              return (
+                <li key={`step-${idx}`} className="recipe-step-item">
+                  <div className="recipe-step-meta">
+                    {step.timestamp_formatted && (
+                      <span className="recipe-step-time">
+                        <Clock size={11} aria-hidden="true" />
+                        <span>{step.timestamp_formatted}</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="recipe-step-text">{step.instruction}</p>
+                  {sessionId && base && bestFrame?.filename && (
+                    <div className="recipe-step-thumbs">
                       <img
-                        key={ef.frame_id}
                         src={`${base}/api/video-sessions/${encodeURIComponent(
                           sessionId
-                        )}/frames/${encodeURIComponent(ef.filename)}`}
-                        alt={`Cooking step ${step.step_number} at ${
-                          ef.timestamp_formatted || step.timestamp_formatted || ''
+                        )}/frames/${encodeURIComponent(bestFrame.filename)}`}
+                        alt={`Step ${step.step_number} at ${
+                          bestFrame.timestamp_formatted ||
+                          step.timestamp_formatted ||
+                          ''
                         }`}
                         className="recipe-step-thumb"
                         loading="lazy"
                       />
-                    ))}
-                  </div>
-                )}
-              </li>
-            ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         </div>
       )}

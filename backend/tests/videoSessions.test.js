@@ -365,3 +365,79 @@ test('Verified temp-video deletion gate: deletes tmp only when session.json and 
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Timestamp alignment: preserves AWS startTime/endTime/items through finalize and prevents duplicates', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'andaaz-ts-merge-'));
+  const sessionsRoot = path.join(tmpRoot, '_sessions');
+  const store = createVideoSessionStore({
+    tmpRoot,
+    sessionsRoot,
+    enableAutoAnalysis: false,
+  });
+
+  try {
+    const sessionId = 'ts-preserve-session';
+    const segId = 'seg-long-25s';
+    const verbatimText =
+      'पहले गाजर ग्रेट करें फिर कड़ाही में थोड़ा सा घी डालें और दूध मिलाकर पकाएं।';
+
+    // Backend persists accurate AWS Transcribe startTime/endTime + word-level items (including punctuation)
+    await store.appendTranscriptSegment(sessionId, {
+      id: segId,
+      text: verbatimText,
+      startTime: 5.0,
+      endTime: 30.0,
+      items: [
+        { content: 'पहले', type: 'pronunciation', startTime: 5.0, endTime: 5.4 },
+        { content: 'थोड़ा', type: 'pronunciation', startTime: 18.2, endTime: 18.6 },
+        { content: 'सा', type: 'pronunciation', startTime: 18.6, endTime: 19.0 },
+        { content: 'घी', type: 'pronunciation', startTime: 19.1, endTime: 19.5 },
+        { content: '।', type: 'punctuation', startTime: null, endTime: null },
+      ],
+    });
+
+    // Frontend finalizes with an incomplete transcript object (no startTime/endTime/items, arrival timestamp 31)
+    const fin1 = await store.finalizeSession({
+      sessionId,
+      expectedTotalChunks: 0,
+      transcriptSegments: [
+        {
+          id: segId,
+          text: verbatimText,
+          timestampSeconds: 31,
+          timestampFormatted: '00:31',
+        },
+      ],
+    });
+
+    // Call finalize a second time (duplicate finalization)
+    const fin2 = await store.finalizeSession({
+      sessionId,
+      expectedTotalChunks: 0,
+      transcriptSegments: [
+        {
+          id: segId,
+          text: verbatimText,
+          timestampSeconds: 31,
+          timestampFormatted: '00:31',
+        },
+      ],
+    });
+
+    assert.equal(fin1.transcript_segments.length, 1);
+    assert.equal(fin2.transcript_segments.length, 1);
+
+    const saved = fin2.transcript_segments[0];
+    assert.equal(saved.id, segId);
+    assert.equal(saved.text, verbatimText);
+    assert.equal(saved.startTime, 5.0);
+    assert.equal(saved.endTime, 30.0);
+    assert.equal(saved.timestampSeconds, 5);
+    assert.equal(saved.timestampFormatted, '00:05');
+    assert.equal(saved.items.length, 5);
+    assert.equal(saved.items[1].content, 'थोड़ा');
+    assert.equal(saved.items[1].startTime, 18.2);
+  } finally {
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

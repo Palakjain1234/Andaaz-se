@@ -11,6 +11,10 @@ load_dotenv(_SERVICE_ROOT.parent / "backend" / ".env", override=False)
 DEFAULT_AWS_REGION = "ap-southeast-2"
 DEFAULT_BEDROCK_MODEL_ID = "qwen.qwen3-vl-235b-a22b-instruct"
 DEFAULT_PORT = 8001
+DEFAULT_MAX_IMAGES_PER_REQUEST = 4
+DEFAULT_MAX_INPUT_TOKENS_PER_REQUEST = 6000
+DEFAULT_OBSERVATION_MAX_OUTPUT_TOKENS = 900
+DEFAULT_RECIPE_MAX_OUTPUT_TOKENS = 2200
 
 
 @dataclass(frozen=True)
@@ -20,6 +24,21 @@ class Settings:
     bedrock_openai_base_url: str
     port: int
     host: str
+    max_images_per_request: int
+    max_input_tokens_per_request: int
+    observation_max_output_tokens: int
+    recipe_max_output_tokens: int
+
+
+def _parse_int_env(name: str, default: int, min_val: int = 1) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+        return parsed if parsed >= min_val else default
+    except ValueError:
+        return default
 
 
 def load_settings() -> Settings:
@@ -31,11 +50,7 @@ def load_settings() -> Settings:
         os.getenv("BEDROCK_OPENAI_BASE_URL", "").strip()
         or f"https://bedrock-mantle.{region}.api.aws/v1"
     )
-    raw_port = os.getenv("AGENT_SERVICE_PORT", "").strip()
-    try:
-        port = int(raw_port) if raw_port else DEFAULT_PORT
-    except ValueError:
-        port = DEFAULT_PORT
+    port = _parse_int_env("AGENT_SERVICE_PORT", DEFAULT_PORT)
     host = os.getenv("AGENT_SERVICE_HOST", "127.0.0.1").strip() or "127.0.0.1"
 
     return Settings(
@@ -44,6 +59,24 @@ def load_settings() -> Settings:
         bedrock_openai_base_url=base_url,
         port=port,
         host=host,
+        max_images_per_request=_parse_int_env(
+            "MAX_IMAGES_PER_QWEN_REQUEST", DEFAULT_MAX_IMAGES_PER_REQUEST
+        ),
+        max_input_tokens_per_request=_parse_int_env(
+            "MAX_INPUT_TOKENS_PER_QWEN_REQUEST",
+            DEFAULT_MAX_INPUT_TOKENS_PER_REQUEST,
+            min_val=1000,
+        ),
+        observation_max_output_tokens=_parse_int_env(
+            "OBSERVATION_MAX_OUTPUT_TOKENS",
+            DEFAULT_OBSERVATION_MAX_OUTPUT_TOKENS,
+            min_val=256,
+        ),
+        recipe_max_output_tokens=_parse_int_env(
+            "RECIPE_MAX_OUTPUT_TOKENS",
+            DEFAULT_RECIPE_MAX_OUTPUT_TOKENS,
+            min_val=512,
+        ),
     )
 
 

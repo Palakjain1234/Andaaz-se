@@ -22,15 +22,23 @@ export function attachWebSocketServer(httpServer) {
 
   wss.on('connection', (socket, req) => {
     let sessionId = null;
+    let offsetSec = 0;
     try {
       const parsedUrl = new URL(req?.url || '/ws/transcribe', 'http://localhost');
       sessionId = parsedUrl.searchParams.get('sessionId')?.trim() || null;
+      const rawOffset = Number.parseFloat(
+        parsedUrl.searchParams.get('offsetSec') || '0'
+      );
+      if (Number.isFinite(rawOffset) && rawOffset > 0) {
+        offsetSec = rawOffset;
+      }
     } catch {
       sessionId = null;
+      offsetSec = 0;
     }
 
     console.log(
-      `[ws/transcribe] Client connected${sessionId ? ` (session: ${sessionId})` : ''}`
+      `[ws/transcribe] Client connected${sessionId ? ` (session: ${sessionId}, offset: ${offsetSec}s)` : ''}`
     );
     let chunkCount = 0;
 
@@ -55,16 +63,45 @@ export function attachWebSocketServer(httpServer) {
         });
       },
       onTranscript(result) {
-        if (!result.isPartial) {
-          console.log(`[ws/transcribe] Final transcript: ${result.text}`);
+        const shiftedResult =
+          offsetSec > 0
+            ? {
+                ...result,
+                startTime:
+                  typeof result.startTime === 'number'
+                    ? Number((result.startTime + offsetSec).toFixed(3))
+                    : result.startTime,
+                endTime:
+                  typeof result.endTime === 'number'
+                    ? Number((result.endTime + offsetSec).toFixed(3))
+                    : result.endTime,
+                items: Array.isArray(result.items)
+                  ? result.items.map((it) => ({
+                      ...it,
+                      startTime:
+                        typeof it.startTime === 'number'
+                          ? Number((it.startTime + offsetSec).toFixed(3))
+                          : it.startTime,
+                      endTime:
+                        typeof it.endTime === 'number'
+                          ? Number((it.endTime + offsetSec).toFixed(3))
+                          : it.endTime,
+                    }))
+                  : [],
+              }
+            : result;
+
+        if (!shiftedResult.isPartial) {
+          console.log(`[ws/transcribe] Final transcript: ${shiftedResult.text}`);
           // Automatically persist verbatim finalized transcripts into the session store
           if (sessionId) {
             defaultVideoSessionStore
               .appendTranscriptSegment(sessionId, {
-                id: result.resultId,
-                text: result.text,
-                startTime: result.startTime,
-                endTime: result.endTime,
+                id: shiftedResult.resultId,
+                text: shiftedResult.text,
+                startTime: shiftedResult.startTime,
+                endTime: shiftedResult.endTime,
+                items: shiftedResult.items || [],
               })
               .catch((err) => {
                 console.warn(
@@ -76,7 +113,7 @@ export function attachWebSocketServer(httpServer) {
         }
         safeSendJson(socket, {
           type: 'transcript',
-          ...result,
+          ...shiftedResult,
         });
       },
       onError(err) {

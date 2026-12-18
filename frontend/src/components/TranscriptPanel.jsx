@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertCircle, MessageSquareQuote } from 'lucide-react';
+import { AlertCircle, MessageSquare } from 'lucide-react';
 import {
   detectVaguePhrases,
   splitTextWithVaguePhrases,
@@ -7,9 +7,9 @@ import {
 
 const STATUS_META = {
   connecting: { label: 'Connecting', className: 'is-connecting' },
-  connected: { label: 'Connected', className: 'is-connected' },
-  recording: { label: 'Recording', className: 'is-recording' },
-  disconnected: { label: 'Disconnected', className: 'is-disconnected' },
+  connected: { label: 'Live', className: 'is-live' },
+  recording: { label: 'Live', className: 'is-live' },
+  disconnected: { label: 'Standby', className: 'is-disconnected' },
   error: { label: 'Error', className: 'is-error' },
 };
 
@@ -42,7 +42,7 @@ export default function TranscriptPanel({
     >
       <div className="card-header">
         <div className="card-title-group">
-          <MessageSquareQuote
+          <MessageSquare
             size={18}
             className="card-icon"
             aria-hidden="true"
@@ -57,12 +57,7 @@ export default function TranscriptPanel({
           aria-live="polite"
         >
           <span
-            className={`dot ${
-              connectionStatus === 'recording' ||
-              (connectionStatus === 'connected' && isRecording)
-                ? 'is-pulsing'
-                : ''
-            }`}
+            className={`dot ${isLive && isRecording ? 'is-pulsing' : ''}`}
             aria-hidden="true"
           />
           <span>{statusInfo.label}</span>
@@ -83,20 +78,13 @@ export default function TranscriptPanel({
         aria-relevant="additions text"
       >
         {!hasTranscript ? (
-          <div className="transcript-placeholder">
-            <p className="transcript-placeholder-main">
-              {isLive
-                ? `Listening for ${displayCook}'s instructions…`
-                : connectionStatus === 'connecting'
-                  ? 'Connecting to live speech recognition…'
-                  : `${displayCook}'s instructions will appear here once speech recognition is connected.`}
-            </p>
-            <p className="transcript-placeholder-sub">
-              {isLive
-                ? 'Speak naturally in Hindi (hi-IN). Live partial text and finalized sentences will appear here.'
-                : 'Start recording to stream microphone audio to Amazon Transcribe Streaming (hi-IN).'}
-            </p>
-          </div>
+          <p className="transcript-placeholder-line">
+            {isLive
+              ? `Listening for ${displayCook}'s instructions…`
+              : connectionStatus === 'connecting'
+                ? 'Connecting to live speech recognition…'
+                : `${displayCook}'s spoken instructions will appear live here…`}
+          </p>
         ) : (
           <div className="transcript-stream">
             {finalSegments.length > 0 && (
@@ -113,29 +101,23 @@ export default function TranscriptPanel({
                       <span className="transcript-time">
                         {segment.timestampFormatted}
                       </span>
-                      <div className="transcript-item-content">
-                        <p className="transcript-text">
-                          {tokens.map((token, tokenIndex) => {
-                            if (token.type !== 'phrase') {
-                              return (
-                                <span key={`${segment.id}-t-${tokenIndex}`}>
-                                  {token.text}
-                                </span>
-                              );
-                            }
-
-                            return (
-                              <mark
-                                key={`${segment.id}-p-${tokenIndex}`}
-                                className="vague-phrase-mark"
-                                title="Approximate cooking cue — tracked automatically with visual evidence"
-                              >
-                                {token.text}
-                              </mark>
-                            );
-                          })}
-                        </p>
-                      </div>
+                      <p className="transcript-text">
+                        {tokens.map((token, tokenIndex) =>
+                          token.type !== 'phrase' ? (
+                            <span key={`${segment.id}-t-${tokenIndex}`}>
+                              {token.text}
+                            </span>
+                          ) : (
+                            <mark
+                              key={`${segment.id}-p-${tokenIndex}`}
+                              className="vague-phrase-mark"
+                              title="Approximate cooking cue — visually estimated automatically"
+                            >
+                              {token.text}
+                            </mark>
+                          )
+                        )}
+                      </p>
                     </li>
                   );
                 })}
@@ -144,10 +126,7 @@ export default function TranscriptPanel({
 
             {partialText && (
               <div className="transcript-partial">
-                <span className="transcript-partial-tag">Live</span>
-                <p className="transcript-partial-text" lang="hi">
-                  {partialText}
-                </p>
+                <p className="transcript-partial-text">{partialText}…</p>
               </div>
             )}
           </div>
