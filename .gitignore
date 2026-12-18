@@ -25,3 +25,6 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# Local agent instructions
+agent.md

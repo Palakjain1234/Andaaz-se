@@ -2,6 +2,8 @@ import express from 'express';
 import cors from 'cors';
 import { config } from './config/env.js';
 import healthRouter from './routes/health.js';
+import visualAnalysisRouter from './routes/visualAnalysis.js';
+import sessionsRouter from './routes/sessions.js';
 
 export function createApp() {
   const app = express();
@@ -20,18 +22,28 @@ export function createApp() {
     })
   );
 
-  app.use(express.json());
+  app.use(express.json({ limit: '10mb' }));
 
   app.use('/', healthRouter);
+  app.use('/api/visual', visualAnalysisRouter);
+  app.use('/api/sessions', sessionsRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });
 
   app.use((err, _req, res, _next) => {
-    const statusCode = err.message?.startsWith('Origin not allowed') ? 403 : 500;
+    if (err.message?.startsWith('Origin not allowed')) {
+      res.status(403).json({ error: err.message });
+      return;
+    }
+
+    const statusCode = err.statusCode || err.status || 500;
+    const exposeMessage =
+      (statusCode >= 400 && statusCode < 500) || Boolean(err.code);
     res.status(statusCode).json({
-      error: statusCode === 403 ? err.message : 'Internal server error',
+      error: exposeMessage ? err.message : 'Internal server error',
+      ...(err.code ? { code: err.code } : {}),
     });
   });
 

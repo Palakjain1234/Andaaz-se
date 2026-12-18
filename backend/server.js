@@ -18,6 +18,9 @@ server.listen(config.port, () => {
     `[server] Resolved AWS Region: ${config.awsRegion} (${config.awsRegionSource})`
   );
   console.log(
+    `[server] Bedrock Region: ${config.bedrockRegion} (${config.bedrockRegionSource}) | Transport: ${config.bedrockTransport} | Model: ${config.novaModelId}`
+  );
+  console.log(
     `[server] Allowed CORS origins: ${config.frontendOrigins.join(', ')}`
   );
 });
