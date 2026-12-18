@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@aws-sdk/client-transcribe-streaming": "^3.1192.0"
+  }
+}

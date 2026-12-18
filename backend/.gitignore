@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Environment variables (never commit secrets or AWS credentials)
+.env
+.env.local
+.env.*.local
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.swp
+
+# Test / build outputs
+coverage/
+dist/

@@ -1,0 +1,106 @@
+import { WebSocket, WebSocketServer } from 'ws';
+import { config } from '../config/env.js';
+import { createTranscribeSession } from '../services/transcribeService.js';
+
+function safeSendJson(socket, payload) {
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(payload));
+  }
+}
+
+/**
+ * Attaches the /ws/transcribe WebSocket endpoint to the HTTP server.
+ * Streams 16 kHz mono 16-bit signed little-endian PCM chunks from the browser
+ * to Amazon Transcribe Streaming (hi-IN) and relays partial & final transcripts.
+ */
+export function attachWebSocketServer(httpServer) {
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/ws/transcribe',
+  });
+
+  wss.on('connection', (socket) => {
+    console.log('[ws/transcribe] Client connected');
+
+    safeSendJson(socket, {
+      type: 'status',
+      status: 'connecting',
+      message: 'Connecting to Amazon Transcribe Streaming...',
+    });
+
+    const session = createTranscribeSession({
+      region: config.awsRegion,
+      languageCode: 'hi-IN',
+      sampleRateHertz: 16000,
+      onReady() {
+        console.log(
+          `[ws/transcribe] Amazon Transcribe stream ready (region: ${config.awsRegion}, lang: hi-IN)`
+        );
+        safeSendJson(socket, {
+          type: 'status',
+          status: 'connected',
+          message: 'Connected to Amazon Transcribe Streaming.',
+        });
+      },
+      onTranscript(result) {
+        safeSendJson(socket, {
+          type: 'transcript',
+          ...result,
+        });
+      },
+      onError(err) {
+        console.error(
+          `[ws/transcribe] Transcribe error (${err.code}):`,
+          err.message
+        );
+        safeSendJson(socket, {
+          type: 'error',
+          code: err.code,
+          message: err.message,
+        });
+      },
+      onEnd() {
+        console.log('[ws/transcribe] Transcribe session ended');
+        safeSendJson(socket, {
+          type: 'status',
+          status: 'disconnected',
+          message: 'Transcription session ended.',
+        });
+      },
+    });
+
+    socket.on('message', (data, isBinary) => {
+      if (isBinary) {
+        session.pushAudioChunk(data);
+        return;
+      }
+
+      try {
+        const payload = JSON.parse(data.toString());
+        if (payload?.type === 'stop') {
+          session.close();
+        } else if (payload?.type === 'ping') {
+          safeSendJson(socket, { type: 'pong' });
+        }
+      } catch {
+        safeSendJson(socket, {
+          type: 'error',
+          code: 'INVALID_MESSAGE',
+          message: 'Invalid JSON control message.',
+        });
+      }
+    });
+
+    socket.on('close', () => {
+      console.log('[ws/transcribe] Client disconnected');
+      session.abort();
+    });
+
+    socket.on('error', (err) => {
+      console.error('[ws/transcribe] Socket error:', err.message);
+      session.abort();
+    });
+  });
+
+  return wss;
+}
