@@ -25,6 +25,8 @@ export function createApp({ videoRouter = videoSessionsRouter } = {}) {
 
   app.use('/', healthRouter);
   app.use('/api/video-sessions', videoRouter);
+  // Backward-compatible alias for PR #1 /api/sessions/:sessionId/follow-ups & doubts endpoints
+  app.use('/api/sessions', videoRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });

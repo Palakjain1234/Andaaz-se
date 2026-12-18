@@ -164,6 +164,93 @@ export function createVideoSessionsRouter(store = defaultVideoSessionStore) {
     }
   });
 
+  // Enqueue a doubt / clarification ticket into the session's ClarificationQueue (restored from PR #1)
+  router.post('/:sessionId/doubts', async (req, res) => {
+    try {
+      const { sessionId } = req.params;
+      const { ticket, pendingCount, followUps } = await store.enqueueSessionDoubt(
+        sessionId,
+        req.body || {}
+      );
+      if (!ticket) {
+        res.status(400).json({
+          error: 'A non-empty question string is required to enqueue a doubt.',
+          code: 'INVALID_DOUBT_TICKET',
+        });
+        return;
+      }
+      res.status(201).json({
+        ok: true,
+        sessionId,
+        ticket,
+        pendingCount,
+        followUps,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err.message || 'Could not enqueue doubt ticket.',
+        code: 'INVALID_DOUBT_TICKET',
+      });
+    }
+  });
+
+  // Get top-K prioritized, 5-second deduplicated follow-up questions for post-session Q&A
+  router.get('/:sessionId/follow-ups', async (req, res) => {
+    try {
+      const limit = Number.parseInt(String(req.query.limit ?? '4'), 10);
+      const result = await store.getSessionFollowUps(
+        req.params.sessionId,
+        Number.isNaN(limit) ? 4 : limit
+      );
+      if (!result) {
+        res.status(404).json({
+          error: 'Session not found',
+          code: 'SESSION_NOT_FOUND',
+        });
+        return;
+      }
+      res.status(200).json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Invalid session ID.' });
+    }
+  });
+
+  // Submit an answer to resolve a pending follow-up ticket
+  router.post('/:sessionId/follow-ups/:ticketId/answer', async (req, res) => {
+    try {
+      const { sessionId, ticketId } = req.params;
+      const outcome = await store.answerSessionFollowUp(
+        sessionId,
+        ticketId,
+        req.body?.answer
+      );
+      if (outcome.found === 'session_missing') {
+        res.status(404).json({
+          error: 'Session not found',
+          code: 'SESSION_NOT_FOUND',
+        });
+        return;
+      }
+      if (outcome.found === 'ticket_invalid') {
+        res.status(400).json({
+          error: 'Ticket not found or answer is empty.',
+          code: 'INVALID_FOLLOW_UP_ANSWER',
+        });
+        return;
+      }
+      res.status(200).json({
+        ok: true,
+        sessionId,
+        ticket: outcome.ticket,
+        pendingCount: outcome.pendingCount,
+        followUps: outcome.followUps,
+        allFollowUps: outcome.allFollowUps,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Invalid answer request.' });
+    }
+  });
+
   // Serve extracted compressed evidence frame JPEGs
   router.get('/:sessionId/frames/:filename', (req, res) => {
     try {

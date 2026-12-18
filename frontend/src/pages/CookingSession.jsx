@@ -25,6 +25,7 @@ export default function CookingSession() {
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [observations, setObservations] = useState([]);
   const [recipe, setRecipe] = useState(null);
+  const [followUps, setFollowUps] = useState([]);
   const [analysisStatus, setAnalysisStatus] = useState('idle'); // 'idle' | 'observing' | 'processing' | 'completed' | 'failed'
   const [analysisError, setAnalysisError] = useState(null);
 
@@ -108,6 +109,9 @@ export default function CookingSession() {
         }
         if (data.recipe) {
           setRecipe(data.recipe);
+        }
+        if (Array.isArray(data.follow_ups)) {
+          setFollowUps(data.follow_ups);
         }
         if (data.analysis_status) {
           setAnalysisStatus(data.analysis_status);
@@ -206,6 +210,7 @@ export default function CookingSession() {
     setSessionId(createSessionId());
     setObservations([]);
     setRecipe(null);
+    setFollowUps([]);
     setAnalysisStatus('idle');
     setAnalysisError(null);
     setIsSessionFinished(false);
@@ -290,12 +295,15 @@ export default function CookingSession() {
         </svg>
       </section>
 
-      {/* Automatically Generated Bilingual Recipe (shown once session ends) */}
+      {/* Automatically Generated Bilingual Recipe + Post-Session Follow-Up Q&A */}
       {isSessionFinished && (
         <RecipeView
           sessionId={sessionId}
           apiBaseUrl={apiBaseUrl}
+          cookName={cookName}
           recipe={recipe}
+          followUps={followUps}
+          onFollowUpsChange={setFollowUps}
           analysisStatus={analysisStatus}
           analysisError={analysisError}
         />

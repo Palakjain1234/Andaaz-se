@@ -1,0 +1,436 @@
+const PRIORITY_RANK = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+const DEFAULT_MERGE_WINDOW_SECONDS = 5;
+
+function compareTickets(a, b) {
+  const rankDiff =
+    (PRIORITY_RANK[b.priority] ?? 0) - (PRIORITY_RANK[a.priority] ?? 0);
+  if (rankDiff !== 0) return rankDiff;
+  if (a.timestampSeconds !== b.timestampSeconds) {
+    return a.timestampSeconds - b.timestampSeconds;
+  }
+  return a.seq - b.seq;
+}
+
+export function formatSeconds(totalSeconds) {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+  const ss = String(safe % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+/**
+ * Central priority-ordered, 5-second window-deduplicated clarification queue
+ * (restored from PR #1 / commit 4f3ab77 and extended with serialization support).
+ * Merges nearby doubts from visual, speech, gesture, and timeline analyzers.
+ */
+export class ClarificationQueue {
+  constructor({ mergeWindowSeconds = DEFAULT_MERGE_WINDOW_SECONDS } = {}) {
+    this.mergeWindowSeconds = mergeWindowSeconds;
+    this.heap = [];
+    this.byId = new Map();
+    this.seqCounter = 0;
+  }
+
+  /** Hydrates a ClarificationQueue from persisted serialized tickets. */
+  static fromArray(tickets = [], options = {}) {
+    const queue = new ClarificationQueue(options);
+    if (!Array.isArray(tickets)) return queue;
+
+    for (const raw of tickets) {
+      if (!raw || !raw.id || !raw.question) continue;
+      const seq = Number.isInteger(raw.seq) ? raw.seq : ++queue.seqCounter;
+      if (seq > queue.seqCounter) queue.seqCounter = seq;
+
+      const safeTimestamp = Math.max(0, Number(raw.timestampSeconds) || 0);
+      const ticket = {
+        id: String(raw.id),
+        seq,
+        sources: Array.isArray(raw.sources) && raw.sources.length > 0
+          ? [...raw.sources]
+          : ['visual'],
+        field: raw.field || 'general',
+        confidence: raw.confidence || 'low',
+        priority: PRIORITY_RANK[raw.priority] ? raw.priority : 'medium',
+        timestampSeconds: safeTimestamp,
+        timestampFormatted: raw.timestampFormatted || formatSeconds(safeTimestamp),
+        question: String(raw.question).trim(),
+        reasons: Array.isArray(raw.reasons) ? [...raw.reasons] : [],
+        imageRef: raw.imageRef || null,
+        metadata: raw.metadata && typeof raw.metadata === 'object' ? { ...raw.metadata } : {},
+        resolved: Boolean(raw.resolved),
+        answer: raw.answer ? String(raw.answer) : null,
+        resolvedAt: raw.resolvedAt || null,
+      };
+      queue.byId.set(ticket.id, ticket);
+      queue.heap.push(ticket);
+    }
+
+    queue.heap.sort(compareTickets);
+    return queue;
+  }
+
+  /** Pushes a new doubt ticket or merges it into a matching unresolved ticket within the time window. */
+  enqueue({
+    source,
+    field,
+    confidence = 'low',
+    priority = 'medium',
+    timestampSeconds = 0,
+    question,
+    reason = '',
+    imageRef = null,
+    metadata = {},
+  }) {
+    if (!question || typeof question !== 'string' || !question.trim()) {
+      return null;
+    }
+
+    const safeTimestamp = Math.max(0, Number(timestampSeconds) || 0);
+    const normalizedPriority = PRIORITY_RANK[priority] ? priority : 'medium';
+
+    const existing = this.#findMergeCandidate(
+      field,
+      safeTimestamp,
+      source
+    );
+
+    if (existing) {
+      this.#mergeTicket(existing, {
+        source,
+        confidence,
+        priority: normalizedPriority,
+        question: question.trim(),
+        reason: String(reason || '').trim(),
+        imageRef,
+        metadata,
+      });
+      this.heap.sort(compareTickets);
+      return existing;
+    }
+
+    const seq = ++this.seqCounter;
+    const ticket = {
+      id: `q-${seq}-${Math.floor(safeTimestamp)}`,
+      seq,
+      sources: [source || 'visual'],
+      field: field || 'general',
+      confidence,
+      priority: normalizedPriority,
+      timestampSeconds: safeTimestamp,
+      timestampFormatted: formatSeconds(safeTimestamp),
+      question: question.trim(),
+      reasons: String(reason || '').trim() ? [String(reason).trim()] : [],
+      imageRef,
+      metadata: metadata && typeof metadata === 'object' ? { ...metadata } : {},
+      resolved: false,
+      answer: null,
+      resolvedAt: null,
+    };
+
+    this.byId.set(ticket.id, ticket);
+    this.heap.push(ticket);
+    this.heap.sort(compareTickets);
+    return ticket;
+  }
+
+  /** Returns the highest-priority unresolved ticket without removing it. */
+  peek() {
+    return this.heap.find((item) => !item.resolved) || null;
+  }
+
+  /** Returns the top k pending tickets in priority order. */
+  getTopK(k = 4) {
+    const limit = Math.max(1, Number(k) || 4);
+    return this.heap.filter((item) => !item.resolved).slice(0, limit);
+  }
+
+  /** Marks a specific ticket resolved with the cook's answer. */
+  resolve(ticketId, answer) {
+    const ticket = this.byId.get(ticketId);
+    if (!ticket) return null;
+
+    const cleanAnswer = typeof answer === 'string' ? answer.trim() : '';
+    if (!cleanAnswer) return null;
+
+    ticket.resolved = true;
+    ticket.answer = cleanAnswer;
+    ticket.resolvedAt = new Date().toISOString();
+    return ticket;
+  }
+
+  /** Returns total unresolved tickets currently waiting in the queue. */
+  pendingCount() {
+    let count = 0;
+    for (const item of this.heap) {
+      if (!item.resolved) count += 1;
+    }
+    return count;
+  }
+
+  /** Returns all tickets (pending + resolved) in priority order. */
+  toArray() {
+    return [...this.heap];
+  }
+
+  #findMergeCandidate(field, timestampSeconds, incomingSource) {
+    return this.heap.find((item) => {
+      if (item.resolved) return false;
+      const withinWindow =
+        Math.abs(item.timestampSeconds - timestampSeconds) <=
+        this.mergeWindowSeconds;
+      if (!withinWindow) return false;
+      // Merge same field or multi-source doubts at the exact same moment
+      return item.field === field || !item.sources.includes(incomingSource);
+    });
+  }
+
+  #mergeTicket(target, incoming) {
+    if (incoming.source && !target.sources.includes(incoming.source)) {
+      target.sources.push(incoming.source);
+    }
+    if (
+      (PRIORITY_RANK[incoming.priority] ?? 0) >
+      (PRIORITY_RANK[target.priority] ?? 0)
+    ) {
+      target.priority = incoming.priority;
+      target.question = incoming.question;
+    }
+    if (incoming.reason && !target.reasons.includes(incoming.reason)) {
+      target.reasons.push(incoming.reason);
+    }
+    if (!target.imageRef && incoming.imageRef) {
+      target.imageRef = incoming.imageRef;
+    }
+    target.metadata = { ...target.metadata, ...incoming.metadata };
+  }
+}
+
+/**
+ * Pure mapper converting a PR #1 visual analysis result + optional context
+ * into normalized clarification tickets for the central queue.
+ */
+export function extractTicketsFromObservation({
+  analysis,
+  timestampSeconds = 0,
+  spokenText = '',
+  gesture = '',
+  imageRef = null,
+}) {
+  const tickets = [];
+  const ingredients = Array.isArray(analysis?.ingredients)
+    ? analysis.ingredients
+    : [];
+
+  for (const ing of ingredients) {
+    if (ing.confidence === 'low' || !ing.estimatedQuantity) {
+      tickets.push({
+        source: 'visual',
+        field: ing.estimatedQuantity ? 'ingredient' : 'quantity',
+        confidence: ing.confidence || 'low',
+        priority: ing.confidence === 'low' ? 'high' : 'medium',
+        timestampSeconds,
+        question:
+          analysis.suggestedQuestion ||
+          `At ${formatSeconds(timestampSeconds)}, how much ${ing.name} was added?`,
+        reason:
+          ing.notes ||
+          `Uncertain ${ing.estimatedQuantity ? 'ingredient' : 'quantity'} for ${ing.name}`,
+        imageRef,
+        metadata: { ingredient: ing.name, spokenText, gesture },
+      });
+    }
+  }
+
+  const uncertainties = Array.isArray(analysis?.uncertainties)
+    ? analysis.uncertainties
+    : [];
+
+  if (uncertainties.length > 0 && tickets.length === 0) {
+    tickets.push({
+      source: gesture && !spokenText ? 'gesture' : 'visual',
+      field: 'clarity',
+      confidence: 'low',
+      priority: 'high',
+      timestampSeconds,
+      question:
+        analysis.suggestedQuestion ||
+        `At ${formatSeconds(timestampSeconds)}, could you clarify what was added or done in this step?`,
+      reason: uncertainties.join('; '),
+      imageRef,
+      metadata: { spokenText, gesture },
+    });
+  }
+
+  return tickets;
+}
+
+const VAGUE_SPEECH_PATTERNS = [
+  { re: /थो[डड़]़?ा\s*सा/i, label: 'थोड़ा सा' },
+  { re: /थो[डड़]़?ा/i, label: 'थोड़ा' },
+  { re: /[जज़]़?रा\s*सा/i, label: 'ज़रा सा' },
+  { re: /स्वादानुसार/i, label: 'स्वादानुसार' },
+  { re: /जरूरत\s*के\s*हिसाब\s*से/i, label: 'जरूरत के हिसाब से' },
+  { re: /\ba\s+little\b/i, label: 'a little' },
+  { re: /\bsome\s+amount\b|\bsome\b/i, label: 'some' },
+  { re: /\bto\s+taste\b/i, label: 'to taste' },
+  { re: /\bas\s+(?:required|needed)\b/i, label: 'as required' },
+];
+
+/**
+ * Converts autonomous Qwen3-VL observations, vague spoken transcript segments,
+ * and recipe uncertainties from the current Strands pipeline into
+ * ClarificationQueue tickets so low-confidence quantities and unclear steps
+ * can be clarified after the cooking session.
+ */
+export function extractTicketsFromAutonomousSession({
+  observations = [],
+  recipe = null,
+  transcriptSegments = [],
+} = {}) {
+  const tickets = [];
+
+  for (const obs of observations || []) {
+    if (!obs || obs.is_useful_recipe_stage === false) continue;
+
+    const ts = Math.max(
+      0,
+      Number(obs.timestamp_start ?? obs.timestampSeconds ?? 0) || 0
+    );
+    const tsFmt = obs.timestamp_formatted || formatSeconds(ts);
+    const imageFilename = obs.evidence_frames?.[0]?.filename || null;
+    const spokenText = (obs.associated_transcripts || [])
+      .map((t) => t?.text || '')
+      .filter(Boolean)
+      .join(' ');
+
+    const quantities = Array.isArray(obs.quantities) ? obs.quantities : [];
+    let addedForObs = false;
+
+    for (const q of quantities) {
+      const conf = String(q?.confidence || '').toLowerCase();
+      const est = String(q?.estimated_quantity || q?.estimate || '').trim();
+      const isUncertain =
+        conf === 'low' ||
+        !est ||
+        /unknown|unclear|approx|vague/i.test(est);
+
+      if (isUncertain) {
+        const ingredient = q?.ingredient || obs.ingredients?.[0] || 'this ingredient';
+        tickets.push({
+          source: spokenText ? 'speech' : 'visual',
+          field: 'quantity',
+          confidence: conf || 'low',
+          priority: conf === 'low' ? 'high' : 'medium',
+          timestampSeconds: ts,
+          question: `At ${tsFmt}, approximately how much ${ingredient} was added?`,
+          reason:
+            q?.uncertainty_note ||
+            q?.visual_evidence ||
+            `Approximate or low-confidence quantity for ${ingredient}`,
+          imageRef: imageFilename,
+          metadata: {
+            ingredient,
+            spokenText,
+            stageLabel: obs.stage_label || obs.cooking_stage || '',
+            observationId: obs.observation_id || null,
+          },
+        });
+        addedForObs = true;
+      }
+    }
+
+    const notes = Array.isArray(obs.uncertainty_notes)
+      ? obs.uncertainty_notes.filter((n) => typeof n === 'string' && n.trim())
+      : [];
+
+    if (notes.length > 0 && !addedForObs) {
+      tickets.push({
+        source: 'visual',
+        field: 'clarity',
+        confidence: 'low',
+        priority: 'medium',
+        timestampSeconds: ts,
+        question: `At ${tsFmt}, could you clarify: ${notes[0]}`,
+        reason: notes.join('; '),
+        imageRef: imageFilename,
+        metadata: {
+          spokenText,
+          stageLabel: obs.stage_label || obs.cooking_stage || '',
+          observationId: obs.observation_id || null,
+        },
+      });
+    }
+  }
+
+  // Also detect vague quantity phrases directly from spoken transcript segments
+  // (ensures speech doubts enter the ClarificationQueue even when camera is covered/off)
+  for (const seg of transcriptSegments || []) {
+    const text = String(seg?.text || '').trim();
+    if (!text) continue;
+    const matched = VAGUE_SPEECH_PATTERNS.find((p) => p.re.test(text));
+    if (!matched) continue;
+
+    const ts = Math.max(
+      0,
+      Number(seg.startTime ?? seg.timestampSeconds ?? 0) || 0
+    );
+    const tsFmt = seg.timestampFormatted || formatSeconds(ts);
+
+    tickets.push({
+      source: 'speech',
+      field: 'quantity',
+      confidence: 'low',
+      priority: 'high',
+      timestampSeconds: ts,
+      question: `At ${tsFmt}, what exact amount is meant by "${matched.label}" in "${text}"?`,
+      reason: `Vague spoken phrase "${matched.label}"`,
+      imageRef: null,
+      metadata: {
+        phrase: matched.label,
+        spokenText: text,
+        segmentId: seg.id || null,
+      },
+    });
+  }
+
+  // Fallback: if observations & speech didn't yield tickets, check recipe-level uncertainties
+  const recipeUncertainties = [
+    ...(Array.isArray(recipe?.english?.uncertainties)
+      ? recipe.english.uncertainties
+      : []),
+    ...(Array.isArray(recipe?.uncertainty_markers)
+      ? recipe.uncertainty_markers.map((m) =>
+          typeof m === 'string' ? m : m?.note || ''
+        )
+      : []),
+  ]
+    .map((s) => String(s || '').trim())
+    .filter(Boolean);
+
+  if (tickets.length === 0 && recipeUncertainties.length > 0) {
+    const seen = new Set();
+    for (const note of recipeUncertainties) {
+      const key = note.toLowerCase().slice(0, 48);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      tickets.push({
+        source: 'recipe',
+        field: 'clarity',
+        confidence: 'low',
+        priority: 'medium',
+        timestampSeconds: 0,
+        question: `Could you clarify: ${note}`,
+        reason: note,
+        imageRef: null,
+        metadata: { fromRecipe: true },
+      });
+    }
+  }
+
+  return tickets;
+}

@@ -3,6 +3,10 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config/env.js';
+import {
+  ClarificationQueue,
+  extractTicketsFromAutonomousSession,
+} from './clarificationQueue.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -195,6 +199,169 @@ export function createVideoSessionStore({
       });
     }
     return analysisState.get(sessionId);
+  }
+
+  // Per-session ClarificationQueue cache (hydrated from session.json / observations)
+  const followUpQueues = new Map();
+  const seededObservationCounts = new Map();
+
+  async function readPersistedSessionJson(safeId) {
+    const sessionDir = path.join(sessionsRoot, safeId);
+    for (const fname of ['session.json', 'observations.json']) {
+      try {
+        const raw = await fsp.readFile(path.join(sessionDir, fname), 'utf8');
+        return { data: JSON.parse(raw), path: path.join(sessionDir, fname), isFinal: fname === 'session.json' };
+      } catch {
+        // Not written yet
+      }
+    }
+    return null;
+  }
+
+  async function persistFollowUpsToDisk(safeId, queue) {
+    const sessionDir = path.join(sessionsRoot, safeId);
+    const sessionJsonPath = path.join(sessionDir, 'session.json');
+    let persisted = null;
+    try {
+      const raw = await fsp.readFile(sessionJsonPath, 'utf8');
+      persisted = JSON.parse(raw);
+    } catch {
+      // Only create/update session.json if directory or file already exists, or create minimal store
+      await fsp.mkdir(sessionDir, { recursive: true });
+      persisted = { session_id: safeId };
+    }
+
+    persisted.follow_ups = queue.toArray();
+    persisted.follow_ups_updated_at = new Date().toISOString();
+    const tmpPath = `${sessionJsonPath}.${process.pid}.${Date.now()}.tmp`;
+    await fsp.writeFile(tmpPath, JSON.stringify(persisted, null, 2), 'utf8');
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        await fsp.rename(tmpPath, sessionJsonPath);
+        return;
+      } catch (err) {
+        if ((err?.code === 'EPERM' || err?.code === 'EBUSY') && attempt < 5) {
+          await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+          continue;
+        }
+        await fsp.rm(tmpPath, { force: true }).catch(() => {});
+        throw err;
+      }
+    }
+  }
+
+  async function getOrHydrateFollowUpQueue(
+    safeId,
+    { observations = null, recipe = null, transcriptSegments = null } = {}
+  ) {
+    let queue = followUpQueues.get(safeId);
+    const persistedWrap = await readPersistedSessionJson(safeId);
+    const persisted = persistedWrap?.data || null;
+
+    if (!queue) {
+      if (Array.isArray(persisted?.follow_ups)) {
+        queue = ClarificationQueue.fromArray(persisted.follow_ups);
+      } else {
+        queue = new ClarificationQueue();
+      }
+      followUpQueues.set(safeId, queue);
+    }
+
+    const entry = analysisState.get(safeId);
+    const obsList =
+      observations ??
+      (entry?.observations?.length > 0 ? entry.observations : persisted?.observations || []);
+    const recipeObj = recipe ?? entry?.recipe ?? persisted?.recipe ?? null;
+    const segList =
+      transcriptSegments ??
+      persisted?.original_transcripts ??
+      (await readMetadata(safeId))?.transcript_segments ??
+      [];
+
+    const fingerprint = `${obsList.length}:${recipeObj ? 1 : 0}:${segList.length}`;
+    const alreadyPersistedTickets = Array.isArray(persisted?.follow_ups) && persisted.follow_ups.length > 0;
+
+    if (
+      seededObservationCounts.get(safeId) !== fingerprint &&
+      (obsList.length > 0 || recipeObj || segList.length > 0)
+    ) {
+      // If session.json already has saved follow_ups (possibly with answers), don't duplicate them
+      if (!alreadyPersistedTickets || queue.toArray().length === 0) {
+        const candidates = extractTicketsFromAutonomousSession({
+          observations: obsList,
+          recipe: recipeObj,
+          transcriptSegments: segList,
+        });
+        for (const ticket of candidates) {
+          queue.enqueue(ticket);
+        }
+      }
+      seededObservationCounts.set(safeId, fingerprint);
+    }
+
+    return queue;
+  }
+
+  async function sessionExists(safeId) {
+    if (followUpQueues.has(safeId) || analysisState.has(safeId)) return true;
+    const meta = await readMetadata(safeId);
+    if (meta) return true;
+    const persistedWrap = await readPersistedSessionJson(safeId);
+    return Boolean(persistedWrap);
+  }
+
+  async function enqueueSessionDoubt(sessionId, ticketInput = {}) {
+    const safeId = sanitizeSessionId(sessionId);
+    return withSessionLock(safeId, async () => {
+      const queue = await getOrHydrateFollowUpQueue(safeId);
+      const ticket = queue.enqueue(ticketInput);
+      if (ticket) {
+        await persistFollowUpsToDisk(safeId, queue);
+      }
+      return {
+        ticket,
+        pendingCount: queue.pendingCount(),
+        followUps: queue.toArray(),
+      };
+    });
+  }
+
+  async function getSessionFollowUps(sessionId, limit = 4) {
+    const safeId = sanitizeSessionId(sessionId);
+    const exists = await sessionExists(safeId);
+    if (!exists) return null;
+
+    const queue = await getOrHydrateFollowUpQueue(safeId);
+    return {
+      sessionId: safeId,
+      pendingCount: queue.pendingCount(),
+      followUps: queue.getTopK(limit),
+      allFollowUps: queue.toArray(),
+    };
+  }
+
+  async function answerSessionFollowUp(sessionId, ticketId, answer) {
+    const safeId = sanitizeSessionId(sessionId);
+    const exists = await sessionExists(safeId);
+    if (!exists) {
+      return { found: 'session_missing', ticket: null };
+    }
+
+    return withSessionLock(safeId, async () => {
+      const queue = await getOrHydrateFollowUpQueue(safeId);
+      const ticket = queue.resolve(ticketId, answer);
+      if (!ticket) {
+        return { found: 'ticket_invalid', ticket: null };
+      }
+      await persistFollowUpsToDisk(safeId, queue);
+      return {
+        found: 'ok',
+        ticket,
+        pendingCount: queue.pendingCount(),
+        followUps: queue.getTopK(4),
+        allFollowUps: queue.toArray(),
+      };
+    });
   }
 
   async function withSessionLock(sessionId, fn) {
@@ -777,6 +944,16 @@ export function createVideoSessionStore({
         entry.status = 'completed';
         entry.error = null;
 
+        // Populate & persist follow-up clarification queue from observations + speech + recipe
+        const queue = await getOrHydrateFollowUpQueue(safeId, {
+          observations: entry.observations,
+          recipe: entry.recipe,
+          transcriptSegments: meta?.transcript_segments || [],
+        });
+        if (queue.toArray().length > 0) {
+          await persistFollowUpsToDisk(safeId, queue);
+        }
+
         // Only delete temporary full video after verifying permanent outputs on disk
         const cleanup = await verifyAndCleanupTempVideo(safeId);
         entry.temp_video_deleted = cleanup.deleted;
@@ -818,6 +995,13 @@ export function createVideoSessionStore({
         ? entry.extracted_frames
         : persisted?.extracted_frames || [];
     const recipe = entry.recipe || persisted?.recipe || null;
+    const transcriptSegments =
+      meta?.transcript_segments || persisted?.original_transcripts || [];
+    const queue = await getOrHydrateFollowUpQueue(safeId, {
+      observations,
+      recipe,
+      transcriptSegments,
+    });
 
     return {
       session_id: safeId,
@@ -830,6 +1014,8 @@ export function createVideoSessionStore({
       observations,
       extracted_frames: extractedFrames,
       recipe,
+      follow_ups: queue.toArray(),
+      pending_follow_ups_count: queue.pendingCount(),
       transcript_segments:
         meta?.transcript_segments || persisted?.original_transcripts || [],
       audio_clips: meta?.audio_clips || [],
@@ -856,6 +1042,9 @@ export function createVideoSessionStore({
     getSession,
     getSessionResults,
     getSessionFramePath,
+    enqueueSessionDoubt,
+    getSessionFollowUps,
+    answerSessionFollowUp,
     triggerBackgroundObservations,
     triggerFinalRecipeGeneration,
     verifyAndCleanupTempVideo,

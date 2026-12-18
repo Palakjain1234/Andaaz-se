@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertCircle, BookOpen, Clock, Loader2, Sparkles } from 'lucide-react';
+import FollowUpQueuePanel from './FollowUpQueuePanel';
 
 function RecipeColumn({ langLabel, data, sessionId, apiBaseUrl }) {
   if (!data) return null;
@@ -102,7 +103,10 @@ function RecipeColumn({ langLabel, data, sessionId, apiBaseUrl }) {
 export default function RecipeView({
   sessionId,
   apiBaseUrl,
+  cookName,
   recipe,
+  followUps = [],
+  onFollowUpsChange,
   analysisStatus,
   analysisError,
 }) {
@@ -139,11 +143,31 @@ export default function RecipeView({
             Your original recording and transcript are safely preserved.
           </span>
         </div>
+        <FollowUpQueuePanel
+          sessionId={sessionId}
+          apiBaseUrl={apiBaseUrl}
+          cookName={cookName}
+          followUps={followUps}
+          onFollowUpsChange={onFollowUpsChange}
+        />
       </section>
     );
   }
 
-  if (!recipe) return null;
+  if (!recipe) {
+    if (followUps.length === 0) return null;
+    return (
+      <section className="card recipe-card" aria-live="polite">
+        <FollowUpQueuePanel
+          sessionId={sessionId}
+          apiBaseUrl={apiBaseUrl}
+          cookName={cookName}
+          followUps={followUps}
+          onFollowUpsChange={onFollowUpsChange}
+        />
+      </section>
+    );
+  }
 
   return (
     <section className="card recipe-card" aria-labelledby="generated-recipe-title">
@@ -206,6 +230,14 @@ export default function RecipeView({
           />
         )}
       </div>
+
+      <FollowUpQueuePanel
+        sessionId={sessionId}
+        apiBaseUrl={apiBaseUrl}
+        cookName={cookName}
+        followUps={followUps}
+        onFollowUpsChange={onFollowUpsChange}
+      />
 
       <div className="summary-future-note">
         <Sparkles size={15} aria-hidden="true" />
