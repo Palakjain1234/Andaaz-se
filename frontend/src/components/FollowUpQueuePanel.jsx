@@ -18,6 +18,7 @@ export default function FollowUpQueuePanel({
   cookName = 'Dadi',
   followUps = [],
   onFollowUpsChange,
+  onRecipeChange,
 }) {
   const [drafts, setDrafts] = useState({});
   const [submittingId, setSubmittingId] = useState(null);
@@ -60,6 +61,9 @@ export default function FollowUpQueuePanel({
         onFollowUpsChange(
           followUps.map((item) => (item.id === ticket.id ? data.ticket : item))
         );
+      }
+      if (data.recipe && onRecipeChange) {
+        onRecipeChange(data.recipe);
       }
 
       setDrafts((prev) => {

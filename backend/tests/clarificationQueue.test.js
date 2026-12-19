@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  applyFollowUpAnswerToRecipe,
   ClarificationQueue,
   extractTicketsFromAutonomousSession,
   extractTicketsFromObservation,
@@ -216,8 +217,16 @@ describe('Follow-up Q&A HTTP routes (/api/video-sessions & /api/sessions)', () =
           },
         ],
         recipe: {
-          hindi: { title: 'गाजर का हलवा' },
-          english: { title: 'Gajar ka Halwa' },
+          hindi: {
+            title: 'गाजर का हलवा',
+            ingredients: [{ name: 'चीनी', quantity: 'अंदाज़ से', confidence: 'low' }],
+            uncertainties: ['चीनी की सही मात्रा स्पष्ट नहीं है'],
+          },
+          english: {
+            title: 'Gajar ka Halwa',
+            ingredients: [{ name: 'Sugar', quantity: 'Approximate', confidence: 'low' }],
+            uncertainties: ['Exact sugar quantity unclear (hand obscured bowl)'],
+          },
         },
       }),
       'utf8'
@@ -277,6 +286,12 @@ describe('Follow-up Q&A HTTP routes (/api/video-sessions & /api/sessions)', () =
       assert.equal(ansBody.pendingCount, 0);
       assert.equal(ansBody.ticket.resolved, true);
       assert.equal(ansBody.ticket.answer, '1 cup sugar');
+      assert.equal(ansBody.recipe.english.ingredients[0].quantity, '1 cup sugar');
+      assert.equal(ansBody.recipe.english.ingredients[0].clarified, true);
+      assert.equal(ansBody.recipe.hindi.ingredients[0].quantity, '1 cup sugar');
+      assert.equal(ansBody.recipe.hindi.ingredients[0].clarified, true);
+      assert.equal(ansBody.recipe.english.uncertainties.length, 0);
+      assert.equal(ansBody.recipe.hindi.uncertainties.length, 0);
 
       // 4. Verify persistence across a fresh store instance (server restart)
       const freshStore = createVideoSessionStore({
@@ -288,6 +303,9 @@ describe('Follow-up Q&A HTTP routes (/api/video-sessions & /api/sessions)', () =
       assert.equal(reloaded.pendingCount, 0);
       assert.equal(reloaded.allFollowUps.length, 1);
       assert.equal(reloaded.allFollowUps[0].answer, '1 cup sugar');
+      const reloadedResults = await freshStore.getSessionResults(sessionId);
+      assert.equal(reloadedResults.recipe.english.ingredients[0].quantity, '1 cup sugar');
+      assert.equal(reloadedResults.recipe.hindi.ingredients[0].quantity, '1 cup sugar');
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

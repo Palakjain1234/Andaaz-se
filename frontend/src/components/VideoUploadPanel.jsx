@@ -27,6 +27,7 @@ export default function VideoUploadPanel({
   recipeName,
   cookName,
   onUploadStarted,
+  onPhaseChange,
   onUploadComplete,
 }) {
   const headingId = useId();
@@ -37,12 +38,18 @@ export default function VideoUploadPanel({
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
+  const [languageCode, setLanguageCode] = useState('hi-IN'); // 'hi-IN' | 'en-IN'
   const [isDragging, setIsDragging] = useState(false);
   const [phase, setPhase] = useState('idle'); // 'idle' | 'uploading' | 'transcribing' | 'done' | 'error'
   const [progress, setProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState(null);
   const [transcriptionNote, setTranscriptionNote] = useState(null);
+
+  const updatePhase = (next) => {
+    setPhase(next);
+    onPhaseChange?.(next);
+  };
 
   useEffect(() => {
     return () => {
@@ -53,7 +60,7 @@ export default function VideoUploadPanel({
   const applyFile = (file) => {
     setErrorMsg(null);
     setTranscriptionNote(null);
-    setPhase('idle');
+    updatePhase('idle');
     setProgress(0);
     setStatusMessage('');
 
@@ -80,7 +87,7 @@ export default function VideoUploadPanel({
     setPreviewUrl(null);
     setErrorMsg(null);
     setTranscriptionNote(null);
-    setPhase('idle');
+    updatePhase('idle');
     setProgress(0);
     setStatusMessage('');
     if (fileInputRef.current) {
@@ -108,7 +115,7 @@ export default function VideoUploadPanel({
 
     setErrorMsg(null);
     setTranscriptionNote(null);
-    setPhase('uploading');
+    updatePhase('uploading');
     setProgress(0);
     setStatusMessage(`Uploading ${selectedFile.name}...`);
     onUploadStarted?.();
@@ -118,6 +125,7 @@ export default function VideoUploadPanel({
     xhr.setRequestHeader('Content-Type', selectedFile.type || 'video/mp4');
     xhr.setRequestHeader('x-mime-type', selectedFile.type || 'video/mp4');
     xhr.setRequestHeader('x-file-name', selectedFile.name);
+    xhr.setRequestHeader('x-language-code', languageCode);
     if (recipeName?.trim()) xhr.setRequestHeader('x-recipe-name', recipeName.trim());
     if (cookName?.trim()) xhr.setRequestHeader('x-cook-name', cookName.trim());
 
@@ -126,8 +134,8 @@ export default function VideoUploadPanel({
         const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
         setProgress(pct);
         if (pct >= 100) {
-          setPhase('transcribing');
-          setStatusMessage('Extracting audio & starting recipe analysis...');
+          updatePhase('transcribing');
+          setStatusMessage('Extracting audio & transcribing speech...');
         }
       }
     };
@@ -141,13 +149,13 @@ export default function VideoUploadPanel({
       }
 
       if (xhr.status < 200 || xhr.status >= 300) {
-        setPhase('error');
+        updatePhase('error');
         setErrorMsg(data.error || `Upload failed (HTTP ${xhr.status}).`);
         setStatusMessage('');
         return;
       }
 
-      setPhase('done');
+      updatePhase('done');
       setProgress(100);
       const txStatus = data?.transcription?.status;
       if (txStatus === 'failed') {
@@ -165,12 +173,12 @@ export default function VideoUploadPanel({
         );
       }
 
-      setStatusMessage('Video uploaded. Generating bilingual recipe below...');
+      setStatusMessage('Video uploaded. Generating bilingual recipe above...');
       onUploadComplete?.(data);
     };
 
     xhr.onerror = () => {
-      setPhase('error');
+      updatePhase('error');
       setErrorMsg('Network error while uploading video. Check that the backend is running.');
       setStatusMessage('');
     };
@@ -179,21 +187,44 @@ export default function VideoUploadPanel({
   };
 
   const isBusy = phase === 'uploading' || phase === 'transcribing';
+  const pillLabel =
+    phase === 'uploading'
+      ? `Uploading ${progress}%`
+      : phase === 'transcribing'
+        ? 'Transcribing...'
+        : phase === 'done'
+          ? 'Uploaded'
+          : selectedFile
+            ? 'Video Ready'
+            : 'Ready';
 
   return (
-    <section className="card upload-card" aria-labelledby={headingId}>
+    <section className="card camera-card upload-card" aria-labelledby={headingId}>
       <div className="card-header">
         <div className="card-title-group">
           <Upload size={18} className="card-icon" aria-hidden="true" />
-          <div>
-            <h2 id={headingId} className="card-title">
-              Upload Pre-Recorded Video
-            </h2>
-            <p className="card-subtitle">
-              Drop a cooking clip to extract audio, key frames, and a bilingual recipe.
-            </p>
-          </div>
+          <h2 id={headingId} className="card-title">
+            Upload Cooking Video
+          </h2>
         </div>
+
+        <span
+          className={`status-pill ${
+            phase === 'transcribing' || phase === 'uploading'
+              ? 'is-blush-live'
+              : phase === 'done' || selectedFile
+                ? 'is-mint'
+                : 'is-neutral'
+          }`}
+        >
+          <span
+            className={`dot ${
+              phase === 'transcribing' || phase === 'uploading' ? 'is-pulsing' : ''
+            }`}
+            aria-hidden="true"
+          />
+          <span>{pillLabel}</span>
+        </span>
       </div>
 
       <form
@@ -202,6 +233,30 @@ export default function VideoUploadPanel({
         onSubmit={handleSubmit}
         noValidate
       >
+        <div className="upload-lang-row" role="group" aria-label="Spoken language in video">
+          <span className="upload-lang-label">Video speech:</span>
+          <div className="upload-lang-pills">
+            <button
+              type="button"
+              className={`btn btn-sm ${languageCode === 'hi-IN' ? 'btn-primary' : 'btn-ghost'}`}
+              aria-pressed={languageCode === 'hi-IN'}
+              disabled={isBusy}
+              onClick={() => setLanguageCode('hi-IN')}
+            >
+              हिन्दी / Hinglish
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${languageCode === 'en-IN' ? 'btn-primary' : 'btn-ghost'}`}
+              aria-pressed={languageCode === 'en-IN'}
+              disabled={isBusy}
+              onClick={() => setLanguageCode('en-IN')}
+            >
+              English
+            </button>
+          </div>
+        </div>
+
         <div className="upload-field">
           <input
             ref={fileInputRef}
@@ -296,14 +351,16 @@ export default function VideoUploadPanel({
         <div className="upload-actions">
           <button
             type="submit"
-            className="btn-hero-start"
-            disabled={isBusy}
+            className="btn-hero-pill"
+            disabled={isBusy || !selectedFile}
           >
             {isBusy ? (
               <>
                 <Loader2 size={18} className="spin-icon" aria-hidden="true" />
                 <span>
-                  {phase === 'uploading' ? `Uploading ${progress}%…` : 'Processing…'}
+                  {phase === 'uploading'
+                    ? `Uploading ${progress}%…`
+                    : 'Transcribing & Analyzing…'}
                 </span>
               </>
             ) : (

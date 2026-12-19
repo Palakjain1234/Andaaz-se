@@ -23,7 +23,9 @@ export default function CookingSession() {
   const [recipeName, setRecipeName] = useState('Gajar ka Halwa');
   const [cookName, setCookName] = useState('Dadi');
   const [isSessionFinished, setIsSessionFinished] = useState(false);
-  const [inputMode, setInputMode] = useState('live'); // 'live' | 'upload'
+  const [inputMode, setInputMode] = useState('upload'); // 'upload' (default) | 'live'
+  const [uploadPhase, setUploadPhase] = useState('idle'); // 'idle' | 'uploading' | 'transcribing' | 'done' | 'error'
+  const [uploadedSegments, setUploadedSegments] = useState([]);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [observations, setObservations] = useState([]);
   const [recipe, setRecipe] = useState(null);
@@ -84,16 +86,24 @@ export default function CookingSession() {
     }
   }, [camera.startCamera, inputMode]);
 
-  // Automatically poll backend for live autonomous observations & final bilingual recipe
+  // Automatically poll backend for live transcripts (during upload), autonomous observations & final bilingual recipe
   useEffect(() => {
+    const isUploadingOrTranscribing =
+      inputMode === 'upload' &&
+      (uploadPhase === 'uploading' || uploadPhase === 'transcribing');
     const shouldPoll =
       audio.isRecording ||
+      isUploadingOrTranscribing ||
       (isSessionFinished &&
         (analysisStatus === 'processing' || analysisStatus === 'observing'));
     if (!shouldPoll) return undefined;
 
     let cancelled = false;
-    const pollIntervalMs = isSessionFinished ? 2500 : 6000;
+    const pollIntervalMs = isUploadingOrTranscribing
+      ? 1500
+      : isSessionFinished
+        ? 2500
+        : 6000;
 
     const pollResults = async () => {
       try {
@@ -106,6 +116,9 @@ export default function CookingSession() {
         const data = await res.json();
         if (cancelled) return;
 
+        if (Array.isArray(data.transcript_segments)) {
+          setUploadedSegments(data.transcript_segments);
+        }
         if (Array.isArray(data.observations)) {
           setObservations(data.observations);
         }
@@ -122,7 +135,7 @@ export default function CookingSession() {
           setAnalysisError(data.analysis_error);
         }
       } catch {
-        // Non-fatal: never interrupt live cooking session
+        // Non-fatal: never interrupt cooking session
       }
     };
 
@@ -132,7 +145,15 @@ export default function CookingSession() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [analysisStatus, apiBaseUrl, audio.isRecording, isSessionFinished, sessionId]);
+  }, [
+    analysisStatus,
+    apiBaseUrl,
+    audio.isRecording,
+    inputMode,
+    isSessionFinished,
+    sessionId,
+    uploadPhase,
+  ]);
 
   const handleStartSession = useCallback(async () => {
     // Ensure camera is active as part of unified session setup
@@ -238,6 +259,8 @@ export default function CookingSession() {
     setObservations([]);
     setRecipe(null);
     setFollowUps([]);
+    setUploadedSegments([]);
+    setUploadPhase('idle');
     setAnalysisStatus('idle');
     setAnalysisError(null);
     setIsSessionFinished(false);
@@ -324,22 +347,11 @@ export default function CookingSession() {
         </svg>
       </section>
 
-      {/* Input Mode Switch (Native radio controls for 2 mutually exclusive modes) */}
+      {/* Input Mode Switch — Upload Video prioritized first */}
       {!isSessionFinished && !audio.isRecording && (
         <fieldset className="mode-switch">
           <legend className="visually-hidden">Choose how to provide the cooking video</legend>
           <div className="mode-switch-options">
-            <label className="mode-option">
-              <input
-                type="radio"
-                name="inputMode"
-                value="live"
-                className="visually-hidden"
-                checked={inputMode === 'live'}
-                onChange={() => handleSwitchMode('live')}
-              />
-              <span className="mode-option-label">Live Recording</span>
-            </label>
             <label className="mode-option">
               <input
                 type="radio"
@@ -350,6 +362,17 @@ export default function CookingSession() {
                 onChange={() => handleSwitchMode('upload')}
               />
               <span className="mode-option-label">Upload Video</span>
+            </label>
+            <label className="mode-option">
+              <input
+                type="radio"
+                name="inputMode"
+                value="live"
+                className="visually-hidden"
+                checked={inputMode === 'live'}
+                onChange={() => handleSwitchMode('live')}
+              />
+              <span className="mode-option-label">Live Recording</span>
             </label>
           </div>
         </fieldset>
@@ -363,6 +386,7 @@ export default function CookingSession() {
           recipeName={recipeName}
           cookName={cookName}
           recipe={recipe}
+          onRecipeChange={setRecipe}
           followUps={followUps}
           onFollowUpsChange={setFollowUps}
           analysisStatus={analysisStatus}
@@ -370,15 +394,47 @@ export default function CookingSession() {
         />
       )}
 
-      {inputMode === 'upload' && !isSessionFinished ? (
-        <VideoUploadPanel
-          sessionId={sessionId}
-          apiBaseUrl={apiBaseUrl}
-          recipeName={recipeName}
-          cookName={cookName}
-          onUploadComplete={handleUploadComplete}
-        />
-      ) : inputMode === 'live' ? (
+      {inputMode === 'upload' ? (
+        /* Same 2-column studio layout as Live Recording: Upload Video on left + Live Transcript on right */
+        <div className="studio-grid">
+          <div className="studio-primary-col">
+            <VideoUploadPanel
+              key={sessionId}
+              sessionId={sessionId}
+              apiBaseUrl={apiBaseUrl}
+              recipeName={recipeName}
+              cookName={cookName}
+              onPhaseChange={setUploadPhase}
+              onUploadComplete={handleUploadComplete}
+            />
+          </div>
+
+          <div className="studio-secondary-col">
+            <TranscriptPanel
+              cookName={cookName}
+              isRecording={
+                uploadPhase === 'uploading' || uploadPhase === 'transcribing'
+              }
+              connectionStatus={
+                uploadPhase === 'uploading'
+                  ? 'connecting'
+                  : uploadPhase === 'transcribing'
+                    ? 'recording'
+                    : uploadPhase === 'error'
+                      ? 'error'
+                      : 'disconnected'
+              }
+              error={null}
+              finalSegments={uploadedSegments}
+              partialText={
+                uploadPhase === 'transcribing' && uploadedSegments.length === 0
+                  ? 'Extracting audio and streaming to Amazon Transcribe (hi-IN)...'
+                  : ''
+              }
+            />
+          </div>
+        </div>
+      ) : (
         /* Mobile: exact vertical stack; Desktop: 2-column studio grid */
         <div className="studio-grid">
           <div className="studio-primary-col">
@@ -420,7 +476,7 @@ export default function CookingSession() {
             />
           </div>
         </div>
-      ) : null}
+      )}
 
       {/* Curated Key Cooking Moments Strip / Grid */}
       <AutonomousTimeline

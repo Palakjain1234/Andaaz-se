@@ -15,6 +15,7 @@ export default function RecipeView({
   recipeName = '',
   cookName = 'Dadi',
   recipe,
+  onRecipeChange,
   followUps = [],
   onFollowUpsChange,
   analysisStatus,
@@ -184,6 +185,7 @@ export default function RecipeView({
                   <span className="recipe-dotted-leader" aria-hidden="true" />
                   <span className="recipe-dotted-qty">
                     {item.quantity || (isHindi ? 'अंदाज़ से' : 'Approximate')}
+                    {item.clarified ? ' ✓' : ''}
                   </span>
                 </li>
               ))}
@@ -258,6 +260,7 @@ export default function RecipeView({
         cookName={cookName}
         followUps={followUps}
         onFollowUpsChange={onFollowUpsChange}
+        onRecipeChange={onRecipeChange}
       />
 
       <div className="summary-future-note">

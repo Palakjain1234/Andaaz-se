@@ -434,3 +434,125 @@ export function extractTicketsFromAutonomousSession({
 
   return tickets;
 }
+
+const BILINGUAL_INGREDIENT_ALIASES = [
+  ['ghee', 'घी', 'clarified butter'],
+  ['sugar', 'चीनी', 'शक्कर', 'shakkar', 'cheeni'],
+  ['milk', 'दूध', 'doodh'],
+  ['carrot', 'carrots', 'गाजर', 'gajar'],
+  ['salt', 'नमक', 'namak'],
+  ['water', 'पानी', 'paani'],
+  ['oil', 'तेल', 'tel'],
+  ['cardamom', 'इलायची', 'elaichi'],
+  ['mawa', 'khoya', 'मावा', 'खोया'],
+  ['cream', 'क्रीम', 'मलाई', 'malai'],
+  ['dry fruits', 'dry fruit', 'nuts', 'सूखे मेवे', 'मेवे', 'ड्राई फ्रूट्स', 'ड्राई नट्स'],
+  ['raisins', 'किशमिश', 'किसमिस', 'kishmish'],
+  ['cashew', 'cashews', 'काजू', 'kaju'],
+  ['almond', 'almonds', 'बादाम', 'badam'],
+  ['turmeric', 'हल्दी', 'haldi'],
+  ['chilli', 'chili', 'मिर्च', 'लाल मिर्च', 'mirch'],
+  ['cumin', 'जीरा', 'jeera'],
+  ['ginger', 'अदरक', 'adrak'],
+  ['garlic', 'लहसुन', 'lahsun'],
+  ['onion', 'प्याज', 'प्याज़', 'pyaz'],
+  ['tomato', 'टमाटर', 'tamatar'],
+  ['coriander', 'धनिया', 'dhaniya'],
+  ['flour', 'आटा', 'मैदा', 'बेसन', 'besan', 'atta'],
+  ['butter', 'मक्खन', 'makkhan'],
+  ['beetroot', 'चुकंदर', 'चुंकदर'],
+];
+
+function collectMatchTerms(ticket) {
+  const rawTerms = new Set();
+  const addText = (val) => {
+    const clean = String(val || '').trim().toLowerCase();
+    if (clean && clean.length >= 2) rawTerms.add(clean);
+  };
+
+  addText(ticket?.metadata?.ingredient);
+  const combinedContext = `${ticket?.metadata?.ingredient || ''} ${ticket?.metadata?.spokenText || ''} ${ticket?.question || ''} ${(ticket?.reasons || []).join(' ')}`.toLowerCase();
+
+  for (const group of BILINGUAL_INGREDIENT_ALIASES) {
+    if (group.some((alias) => combinedContext.includes(alias))) {
+      for (const alias of group) rawTerms.add(alias);
+    }
+  }
+
+  return Array.from(rawTerms);
+}
+
+function ingredientMatches(ingredientName, terms) {
+  const nameLower = String(ingredientName || '').trim().toLowerCase();
+  if (!nameLower || terms.length === 0) return false;
+  return terms.some((t) => nameLower.includes(t) || t.includes(nameLower));
+}
+
+/**
+ * Deterministically adjusts a bilingual recipe (Hindi + English) using a resolved
+ * follow-up clarification answer — instant and $0.00 extra Bedrock tokens.
+ * Never mutates the original verbatim transcript or evidence.
+ */
+export function applyFollowUpAnswerToRecipe(recipe, ticket, answer) {
+  if (!recipe || typeof recipe !== 'object') return recipe;
+  const cleanAnswer = String(answer || '').trim();
+  if (!cleanAnswer) return recipe;
+
+  const updated = JSON.parse(JSON.stringify(recipe));
+  const terms = collectMatchTerms(ticket);
+  const tsLabel = ticket?.timestampFormatted || '';
+
+  let matchedAnyIngredient = false;
+
+  for (const langKey of ['hindi', 'english']) {
+    const doc = updated[langKey];
+    if (!doc || typeof doc !== 'object') continue;
+
+    // 1. Update matching ingredient quantity & mark as confirmed
+    if (Array.isArray(doc.ingredients) && terms.length > 0) {
+      for (const ing of doc.ingredients) {
+        if (ingredientMatches(ing?.name, terms)) {
+          ing.quantity = cleanAnswer;
+          ing.confidence = 'confirmed';
+          ing.clarified = true;
+          matchedAnyIngredient = true;
+        }
+      }
+    }
+
+    // 2. Remove resolved items from Tracked Uncertainties
+    if (Array.isArray(doc.uncertainties) && doc.uncertainties.length > 0) {
+      const reasonLower = (ticket?.reasons || []).join(' ').toLowerCase();
+      doc.uncertainties = doc.uncertainties.filter((note) => {
+        const noteLower = String(note || '').toLowerCase();
+        if (!noteLower) return false;
+        if (reasonLower && noteLower.includes(reasonLower.slice(0, 24))) {
+          return false;
+        }
+        if (terms.length > 0 && terms.some((t) => noteLower.includes(t))) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    // 3. If no specific ingredient matched, record the clarification in Tips so it still updates the card
+    if (!matchedAnyIngredient) {
+      if (!Array.isArray(doc.tips)) doc.tips = [];
+      const prefix =
+        langKey === 'hindi'
+          ? tsLabel
+            ? `पुष्ट जानकारी (${tsLabel}): `
+            : 'पुष्ट जानकारी: '
+          : tsLabel
+            ? `Confirmed (${tsLabel}): `
+            : 'Confirmed: ';
+      const tipLine = `${prefix}${cleanAnswer}`;
+      if (!doc.tips.includes(tipLine)) {
+        doc.tips.push(tipLine);
+      }
+    }
+  }
+
+  return updated;
+}

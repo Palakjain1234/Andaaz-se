@@ -135,6 +135,7 @@ export async function transcribePcmFile({
   region,
   languageCode = 'hi-IN',
   chunkDelayMs = 25,
+  onSegment = null,
   transcribeSessionFactory = createTranscribeSession,
 }) {
   const segments = [];
@@ -155,7 +156,7 @@ export async function transcribePcmFile({
         typeof result.startTime === 'number' && Number.isFinite(result.startTime)
           ? result.startTime
           : null;
-      segments.push({
+      const segment = {
         id: key,
         text: result.text,
         startTime,
@@ -165,7 +166,15 @@ export async function transcribePcmFile({
             : null,
         items: Array.isArray(result.items) ? result.items : [],
         timestampSeconds: startTime !== null ? Math.floor(startTime) : 0,
-      });
+      };
+      segments.push(segment);
+      if (typeof onSegment === 'function') {
+        try {
+          onSegment(segment);
+        } catch {
+          // Non-fatal callback error
+        }
+      }
     },
     onError(err) {
       lastError = {
@@ -212,6 +221,7 @@ export async function transcribeUploadedVideo({
   workDir,
   region,
   languageCode = 'hi-IN',
+  onSegment = null,
   extractFn = extractPcm16kMono,
   transcribePcmFn = transcribePcmFile,
 }) {
@@ -233,6 +243,7 @@ export async function transcribeUploadedVideo({
       pcmPath: audioInfo.pcmPath,
       region,
       languageCode,
+      onSegment,
     });
 
     return {

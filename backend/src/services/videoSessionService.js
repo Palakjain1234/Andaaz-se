@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from '../config/env.js';
 import { createVideoStorageAdapter } from '../adapters/videoStorageAdapter.js';
 import {
+  applyFollowUpAnswerToRecipe,
   ClarificationQueue,
   extractTicketsFromAutonomousSession,
 } from './clarificationQueue.js';
@@ -241,7 +242,7 @@ export function createVideoSessionStore({
     return null;
   }
 
-  async function persistFollowUpsToDisk(safeId, queue) {
+  async function persistFollowUpsToDisk(safeId, queue, updatedRecipe = undefined) {
     const sessionDir = path.join(sessionsRoot, safeId);
     const sessionJsonPath = path.join(sessionDir, 'session.json');
     let persisted = null;
@@ -256,6 +257,9 @@ export function createVideoSessionStore({
 
     persisted.follow_ups = queue.toArray();
     persisted.follow_ups_updated_at = new Date().toISOString();
+    if (updatedRecipe !== undefined) {
+      persisted.recipe = updatedRecipe;
+    }
     const tmpPath = `${sessionJsonPath}.${process.pid}.${Date.now()}.tmp`;
     await fsp.writeFile(tmpPath, JSON.stringify(persisted, null, 2), 'utf8');
     for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -376,13 +380,32 @@ export function createVideoSessionStore({
       if (!ticket) {
         return { found: 'ticket_invalid', ticket: null };
       }
-      await persistFollowUpsToDisk(safeId, queue);
+
+      // Immediately adjust the bilingual recipe card (ingredients + uncertainties) with the confirmed answer
+      const entry = getAnalysisEntry(safeId);
+      const persistedWrap = await readPersistedSessionJson(safeId);
+      const currentRecipe = entry.recipe || persistedWrap?.data?.recipe || null;
+      const updatedRecipe = currentRecipe
+        ? applyFollowUpAnswerToRecipe(currentRecipe, ticket, ticket.answer)
+        : null;
+
+      if (updatedRecipe) {
+        entry.recipe = updatedRecipe;
+        entry.updated_at = new Date().toISOString();
+      }
+
+      await persistFollowUpsToDisk(
+        safeId,
+        queue,
+        updatedRecipe || undefined
+      );
       return {
         found: 'ok',
         ticket,
         pendingCount: queue.pendingCount(),
         followUps: queue.getTopK(4),
         allFollowUps: queue.toArray(),
+        recipe: updatedRecipe,
       };
     });
   }

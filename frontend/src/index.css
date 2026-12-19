@@ -2183,6 +2183,26 @@ input {
   }
 }
 
+.upload-lang-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.upload-lang-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.upload-lang-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dot.is-pulsing,
   .voice-waveform.is-active .wave-bar,
@@ -2379,6 +2399,26 @@ input {
   --progress-bar-fill: var(--brand-rose);
   --progress-bar-indeterminate-size: 30%;
   --progress-bar-indeterminate-duration: 1.5s;
+}
+
+.upload-lang-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.upload-lang-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.upload-lang-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

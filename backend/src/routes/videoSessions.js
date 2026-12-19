@@ -77,13 +77,25 @@ export function createVideoSessionsRouter(
         };
 
         if (autoTranscribe && saved.local_path) {
+          const liveAppends = [];
           transcription = await transcribeVideoFn({
             videoPath: saved.local_path,
             workDir: saved.work_dir,
             region: config.awsRegion,
             languageCode,
+            onSegment: (seg) => {
+              // Persist each segment immediately so the frontend Live Transcript panel streams it in real time
+              liveAppends.push(
+                store.appendTranscriptSegment(sessionId, seg).catch(() => {})
+              );
+            },
           });
 
+          if (liveAppends.length > 0) {
+            await Promise.all(liveAppends);
+          }
+
+          // Ensure any segments returned at the end (e.g. from test mocks) are also persisted (idempotent merge)
           for (const segment of transcription.segments || []) {
             await store.appendTranscriptSegment(sessionId, segment);
           }
@@ -347,6 +359,7 @@ export function createVideoSessionsRouter(
         pendingCount: outcome.pendingCount,
         followUps: outcome.followUps,
         allFollowUps: outcome.allFollowUps,
+        recipe: outcome.recipe || null,
       });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Invalid answer request.' });
