@@ -3,9 +3,10 @@ import {
   AlertCircle,
   BookOpen,
   Clock,
+  Download,
   ListChecks,
   Loader2,
-  Sparkles,
+  Volume2,
 } from 'lucide-react';
 import FollowUpQueuePanel from './FollowUpQueuePanel';
 
@@ -128,148 +129,292 @@ export default function RecipeView({
   const displayTitle =
     activeData?.title || recipeName || (isHindi ? 'पारिवारिक रेसिपी' : 'Heirloom Recipe');
 
+  const baseApi = (apiBaseUrl || '').replace(/\/$/, '');
+
+  const handleJumpToTime = (step) => {
+    const sec =
+      typeof step.timestamp_sec === 'number' && Number.isFinite(step.timestamp_sec)
+        ? step.timestamp_sec
+        : 0;
+    const videoEl =
+      document.querySelector('.upload-preview-video') ||
+      document.querySelector('.camera-video');
+    if (videoEl && Number.isFinite(sec)) {
+      videoEl.currentTime = sec;
+      videoEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      videoEl.play?.().catch(() => {});
+    }
+  };
+
+  const handleDownloadPdf = () => {
+    const prevTitle = document.title;
+    document.title = `${displayTitle} - Andaaz Se`;
+    window.print();
+    setTimeout(() => {
+      document.title = prevTitle;
+    }, 500);
+  };
+
   return (
-    <section
+    <article
       ref={cardRef}
-      className="card recipe-card recipe-card-hero"
+      className="card recipe-card recipe-editorial-card"
       aria-labelledby="generated-recipe-title"
     >
-      {/* Clean text-only Recipe Card Header + Hindi/English Toggle (Default: Hindi) */}
-      <div className="recipe-card-intro">
-        <div className="recipe-hero-top-row">
-          <div>
-            <h2 id="generated-recipe-title" className="recipe-hero-title">
-              {displayTitle}
-            </h2>
-            <p className="recipe-hero-subtitle">
-              {isHindi ? `${cookName} की रसोई से` : `From ${cookName}'s Kitchen`}
-            </p>
+      <div className="recipe-editorial-shell">
+        <header className="recipe-editorial-header">
+          <div className="recipe-editorial-meta-row">
+            <span className="recipe-editorial-kicker">
+              {isHindi ? `${cookName} की रसोई से · अंदाज़ से` : `From ${cookName}'s Kitchen · Andaaz Se`}
+            </span>
+
+            <div className="recipe-toolbar-actions">
+              <div
+                className="recipe-lang-toggle"
+                role="group"
+                aria-label="Recipe language"
+              >
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isHindi ? 'btn-primary' : 'btn-ghost'}`}
+                  aria-pressed={isHindi}
+                  onClick={() => setLang('hindi')}
+                >
+                  हिन्दी
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${!isHindi ? 'btn-primary' : 'btn-ghost'}`}
+                  aria-pressed={!isHindi}
+                  onClick={() => setLang('english')}
+                >
+                  English
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-pdf-download"
+                onClick={handleDownloadPdf}
+              >
+                <Download size={14} aria-hidden="true" />
+                <span>{isHindi ? 'PDF डाउनलोड' : 'Download PDF'}</span>
+              </button>
+            </div>
           </div>
 
-          <div
-            className="recipe-lang-toggle"
-            role="group"
-            aria-label="Recipe language"
-          >
-            <button
-              type="button"
-              className={`btn btn-sm ${isHindi ? 'btn-primary' : 'btn-ghost'}`}
-              aria-pressed={isHindi}
-              onClick={() => setLang('hindi')}
-            >
-              हिन्दी
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${!isHindi ? 'btn-primary' : 'btn-ghost'}`}
-              aria-pressed={!isHindi}
-              onClick={() => setLang('english')}
-            >
-              English
-            </button>
-          </div>
-        </div>
-      </div>
+          <h2 id="generated-recipe-title" className="recipe-editorial-title">
+            {displayTitle}
+          </h2>
 
-      {/* 1. FIRST: Ingredients with Measurements (Rose Dotted-Leader Card, No Images) */}
-      {activeData?.ingredients?.length > 0 && (
-        <div className="recipe-ingredients-block">
-          <h3 className="recipe-ingredients-heading">
-            {isHindi ? 'सामग्री:' : 'Ingredients:'}
-          </h3>
-          <div className="recipe-ingredients-card">
-            <ul className="recipe-dotted-list">
-              {activeData.ingredients.map((item, idx) => (
-                <li key={`ing-${idx}`} className="recipe-dotted-row">
-                  <span className="recipe-dotted-name">{item.name}</span>
-                  <span className="recipe-dotted-leader" aria-hidden="true" />
-                  <span className="recipe-dotted-qty">
-                    {item.quantity || (isHindi ? 'अंदाज़ से' : 'Approximate')}
-                    {item.clarified ? ' ✓' : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
+          {activeData?.summary && (
+            <p className="recipe-editorial-deck">{activeData.summary}</p>
+          )}
 
-      {/* 2. SECOND: Recipe / Method Steps (Rounded Text Card, No Images) */}
-      {activeData?.steps?.length > 0 && (
-        <div className="recipe-ingredients-block" style={{ marginTop: '1.15rem' }}>
-          <h3 className="recipe-ingredients-heading">
-            {isHindi ? 'बनाने की विधि:' : 'Recipe:'}
-          </h3>
-          <div className="recipe-steps-card">
-            <ol className="recipe-numbered-steps">
+          {(activeData?.servings || activeData?.total_time) && (
+            <div className="recipe-editorial-stats">
+              {activeData.servings && (
+                <span className="recipe-stat-pill">
+                  {isHindi ? `परोसें: ${activeData.servings}` : `Serves: ${activeData.servings}`}
+                </span>
+              )}
+              {activeData.total_time && (
+                <span className="recipe-stat-pill">
+                  <Clock size={12} aria-hidden="true" />
+                  {activeData.total_time}
+                </span>
+              )}
+            </div>
+          )}
+        </header>
+
+        {/* 1. Ingredients Checklist */}
+        {activeData?.ingredients?.length > 0 && (
+          <section className="recipe-editorial-section" aria-labelledby="ingredients-heading">
+            <h3 id="ingredients-heading" className="recipe-editorial-h3">
+              {isHindi ? 'सामग्री' : 'Ingredients'}
+            </h3>
+            <div className="recipe-ingredients-card">
+              <ul className="recipe-dotted-list">
+                {activeData.ingredients.map((item, idx) => (
+                  <li key={`ing-${idx}`} className="recipe-dotted-row">
+                    <label className="recipe-ing-check-label">
+                      <input
+                        type="checkbox"
+                        className="recipe-ing-checkbox"
+                      />
+                      <span className="recipe-dotted-name">{item.name}</span>
+                    </label>
+                    <span className="recipe-dotted-leader" aria-hidden="true" />
+                    <span className="recipe-dotted-qty">
+                      {item.quantity || (isHindi ? 'अंदाज़ से' : 'Approximate')}
+                      {item.clarified && (
+                        <span className="recipe-verified-badge">
+                          {isHindi ? 'स्पष्ट' : 'Verified'}
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+        )}
+
+        {/* 2. Editorial Method Steps */}
+        {activeData?.steps?.length > 0 && (
+          <section className="recipe-editorial-section" aria-labelledby="method-heading">
+            <h3 id="method-heading" className="recipe-editorial-h3">
+              {isHindi ? 'बनाने की विधि' : 'Method'}
+            </h3>
+            <ol className="editorial-steps-list">
               {activeData.steps.map((step, idx) => (
-                <li key={`step-${idx}`} className="recipe-numbered-step">
-                  <div className="recipe-numbered-row">
-                    <span className="recipe-step-index">{idx + 1}.</span>
-                    <div className="recipe-step-content">
-                      <p className="recipe-step-text">
-                        {step.instruction}
-                        {step.timestamp_formatted && (
-                          <span className="recipe-inline-time">
-                            <Clock size={10} aria-hidden="true" />
-                            {step.timestamp_formatted}
-                          </span>
-                        )}
-                      </p>
-                    </div>
+                <li key={`step-${idx}`} className="editorial-step">
+                  <div className="editorial-step-head">
+                    <span className="editorial-step-num">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    {step.timestamp_formatted && (
+                      <button
+                        type="button"
+                        className="recipe-time-jump"
+                        onClick={() => handleJumpToTime(step)}
+                        title={isHindi ? 'वीडियो में इस पल पर जाएँ' : 'Jump to this moment in video'}
+                      >
+                        <Clock size={11} aria-hidden="true" />
+                        <span>{step.timestamp_formatted}</span>
+                      </button>
+                    )}
                   </div>
+
+                  <p className="editorial-step-prose">{step.instruction}</p>
+
+                  {step.visual_cues && (
+                    <p className="editorial-visual-cue">
+                      <strong>{isHindi ? 'पहचान: ' : 'What to look for: '}</strong>
+                      {step.visual_cues}
+                    </p>
+                  )}
                 </li>
               ))}
             </ol>
-          </div>
-        </div>
-      )}
+          </section>
+        )}
 
-      {activeData?.tips?.length > 0 && (
-        <div className="recipe-extra-box" style={{ marginTop: '1rem' }}>
-          <h4 className="recipe-section-heading">
-            {isHindi ? 'खास टिप्स' : 'Implicit Tips & Cues'}
-          </h4>
-          <ul className="recipe-tips-list">
-            {activeData.tips.map((tip, idx) => (
-              <li key={`tip-${idx}`}>{tip}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+        {activeData?.tips?.length > 0 && (
+          <section className="recipe-extra-box">
+            <h4 className="recipe-section-heading">
+              {isHindi ? 'खास टिप्स' : 'Kitchen Tips & Cues'}
+            </h4>
+            <ul className="recipe-tips-list">
+              {activeData.tips.map((tip, idx) => (
+                <li key={`tip-${idx}`}>{tip}</li>
+              ))}
+            </ul>
+          </section>
+        )}
 
-      {activeData?.uncertainties?.length > 0 && (
-        <div
-          className="recipe-extra-box is-uncertainty"
-          style={{ marginTop: '0.75rem' }}
-        >
-          <h4 className="recipe-section-heading">
-            {isHindi ? 'अनुमानित मात्राएँ' : 'Tracked Uncertainties'}
-          </h4>
-          <ul className="recipe-tips-list">
-            {activeData.uncertainties.map((note, idx) => (
-              <li key={`unc-${idx}`}>{note}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+        {/* 3. Video Proof, Original Speech & Clarifications (kept below the clean recipe) */}
+        {(activeData?.steps?.some(
+          (s) => s.original_speech_excerpts?.length > 0 || s.evidence_frames?.length > 0
+        ) ||
+          activeData?.uncertainties?.length > 0 ||
+          followUps?.length > 0) && (
+          <section className="recipe-proof-section" aria-labelledby="proof-heading">
+            <h3 id="proof-heading" className="recipe-editorial-h3">
+              {isHindi ? 'वीडियो प्रमाण और मूल संवाद' : 'Video Proof & Original Speech'}
+            </h3>
 
-      <FollowUpQueuePanel
-        sessionId={sessionId}
-        apiBaseUrl={apiBaseUrl}
-        cookName={cookName}
-        followUps={followUps}
-        onFollowUpsChange={onFollowUpsChange}
-        onRecipeChange={onRecipeChange}
-      />
+            {activeData?.steps?.map((step, idx) => {
+              const hasQuotes = step.original_speech_excerpts?.length > 0;
+              const hasFrames = sessionId && baseApi && step.evidence_frames?.length > 0;
+              if (!hasQuotes && !hasFrames) return null;
 
-      <div className="summary-future-note">
-        <Sparkles size={15} aria-hidden="true" />
-        <span>
-          Key cooking frames appear below under Key Cooking Moments; original
-          speech and timestamps are preserved.
-        </span>
+              return (
+                <div key={`proof-${idx}`} className="recipe-proof-item">
+                  <div className="editorial-step-head">
+                    <span className="editorial-step-num">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    {step.timestamp_formatted && (
+                      <button
+                        type="button"
+                        className="recipe-time-jump"
+                        onClick={() => handleJumpToTime(step)}
+                        title={isHindi ? 'वीडियो में इस पल पर जाएँ' : 'Jump to this moment in video'}
+                      >
+                        <Clock size={11} aria-hidden="true" />
+                        <span>{step.timestamp_formatted}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {hasQuotes && (
+                    <blockquote className="editorial-quote">
+                      <span className="editorial-quote-label">
+                        <Volume2 size={13} aria-hidden="true" />
+                        {isHindi ? 'मूल संवाद' : `${cookName} says`}
+                      </span>
+                      <p className="editorial-quote-hi">
+                        “{step.original_speech_excerpts.map((e) => e.text).join(' ')}”
+                      </p>
+                      {step.original_speech_excerpts.some((e) => e.translation) && (
+                        <p className="editorial-quote-en">
+                          “{step.original_speech_excerpts
+                            .map((e) => e.translation)
+                            .filter(Boolean)
+                            .join(' ')}”
+                        </p>
+                      )}
+                    </blockquote>
+                  )}
+
+                  {hasFrames && (
+                    <div className="editorial-step-photos">
+                      {step.evidence_frames.slice(0, 2).map((ef) => (
+                        <img
+                          key={ef.frame_id}
+                          src={`${baseApi}/api/video-sessions/${encodeURIComponent(
+                            sessionId
+                          )}/frames/${encodeURIComponent(ef.filename)}`}
+                          alt={`Step ${idx + 1} at ${
+                            ef.timestamp_formatted || step.timestamp_formatted || ''
+                          }`}
+                          className="editorial-step-img"
+                          loading="lazy"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {activeData?.uncertainties?.length > 0 && (
+              <section className="recipe-extra-box is-uncertainty">
+                <h4 className="recipe-section-heading">
+                  {isHindi ? 'अनुमानित मात्राएँ' : 'Estimated / Unclear Notes'}
+                </h4>
+                <ul className="recipe-tips-list">
+                  {activeData.uncertainties.map((note, idx) => (
+                    <li key={`unc-${idx}`}>{note}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            <FollowUpQueuePanel
+              sessionId={sessionId}
+              apiBaseUrl={apiBaseUrl}
+              cookName={cookName}
+              followUps={followUps}
+              onFollowUpsChange={onFollowUpsChange}
+              onRecipeChange={onRecipeChange}
+            />
+          </section>
+        )}
+
       </div>
-    </section>
+    </article>
   );
 }
