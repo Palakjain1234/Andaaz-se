@@ -9,6 +9,7 @@ import {
   ClarificationQueue,
   extractTicketsFromAutonomousSession,
   extractTicketsFromObservation,
+  localizeQuantityAnswer,
 } from '../src/services/clarificationQueue.js';
 import { createVideoSessionStore } from '../src/services/videoSessionService.js';
 import { createVideoSessionsRouter } from '../src/routes/videoSessions.js';
@@ -116,6 +117,36 @@ describe('ClarificationQueue (priority + 5s window merge)', () => {
     assert.equal(resolved.answer, '1/2 tsp cardamom powder');
     assert.equal(queue.pendingCount(), 1);
     assert.equal(queue.peek().id, t2.id);
+  });
+
+  it('deduplicates repeated quantity doubts for the exact same ingredient even beyond 5s', () => {
+    const queue = new ClarificationQueue();
+    queue.enqueue({
+      source: 'visual',
+      field: 'quantity',
+      priority: 'medium',
+      timestampSeconds: 7,
+      question: 'At 00:07, approximately how much cardamom powder was added?',
+      metadata: { ingredient: 'cardamom powder' },
+    });
+    queue.enqueue({
+      source: 'visual',
+      field: 'quantity',
+      priority: 'high',
+      timestampSeconds: 16,
+      question: 'At 00:16, approximately how much cardamom powder was added?',
+      metadata: { ingredient: 'cardamom powder' },
+    });
+
+    assert.equal(queue.pendingCount(), 1);
+    assert.equal(queue.peek().priority, 'high');
+  });
+
+  it('localizes answers into Hindi for Hindi recipe card and English for English recipe card', () => {
+    assert.equal(localizeQuantityAnswer('some', 'hindi'), 'थोड़ा सा');
+    assert.equal(localizeQuantityAnswer('some', 'english'), 'some');
+    assert.equal(localizeQuantityAnswer('2 tablespoons', 'hindi'), '2 बड़ा चम्मच');
+    assert.equal(localizeQuantityAnswer('1 कप पानी', 'english'), '1 cup water');
   });
 });
 
@@ -288,7 +319,7 @@ describe('Follow-up Q&A HTTP routes (/api/video-sessions & /api/sessions)', () =
       assert.equal(ansBody.ticket.answer, '1 cup sugar');
       assert.equal(ansBody.recipe.english.ingredients[0].quantity, '1 cup sugar');
       assert.equal(ansBody.recipe.english.ingredients[0].clarified, true);
-      assert.equal(ansBody.recipe.hindi.ingredients[0].quantity, '1 cup sugar');
+      assert.equal(ansBody.recipe.hindi.ingredients[0].quantity, '1 कप चीनी');
       assert.equal(ansBody.recipe.hindi.ingredients[0].clarified, true);
       assert.equal(ansBody.recipe.english.uncertainties.length, 0);
       assert.equal(ansBody.recipe.hindi.uncertainties.length, 0);
@@ -305,7 +336,7 @@ describe('Follow-up Q&A HTTP routes (/api/video-sessions & /api/sessions)', () =
       assert.equal(reloaded.allFollowUps[0].answer, '1 cup sugar');
       const reloadedResults = await freshStore.getSessionResults(sessionId);
       assert.equal(reloadedResults.recipe.english.ingredients[0].quantity, '1 cup sugar');
-      assert.equal(reloadedResults.recipe.hindi.ingredients[0].quantity, '1 cup sugar');
+      assert.equal(reloadedResults.recipe.hindi.ingredients[0].quantity, '1 कप चीनी');
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

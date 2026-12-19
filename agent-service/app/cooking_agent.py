@@ -29,7 +29,7 @@ from .analysis_interface import (
     build_strands_frame_content_blocks,
     prepare_qwen_analysis_payload,
 )
-from .config import settings
+from .config import refresh_env, settings
 from .frame_extractor import (
     DEFAULT_BACKEND_DATA_ROOT,
     classify_transcript_segment,
@@ -127,6 +127,7 @@ def deduplicate_uncertainty_markers(
 
 
 def _build_qwen_model(max_tokens: int = 1200) -> OpenAIModel:
+    refresh_env()
     token = os.getenv("AWS_BEARER_TOKEN_BEDROCK", "").strip()
     if not token:
         raise RuntimeError(

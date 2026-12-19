@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   HelpCircle,
   Loader2,
@@ -8,9 +10,9 @@ import {
 } from 'lucide-react';
 
 /**
- * Post-session interactive Follow-Up Q&A panel (restored from PR #1 / commit 4f3ab77).
- * Surfaces priority-ordered, 5-second deduplicated doubts from ClarificationQueue
- * ONLY after cooking ends, so Dadi is never interrupted while cooking.
+ * Post-session interactive Follow-Up Q&A carousel (one question at a time).
+ * Answering a question automatically updates the bilingual recipe above
+ * and smoothly advances to the next pending question, with "1 of N" pagination below.
  */
 export default function FollowUpQueuePanel({
   sessionId,
@@ -20,19 +22,35 @@ export default function FollowUpQueuePanel({
   onFollowUpsChange,
   onRecipeChange,
 }) {
+  const [activeIndex, setActiveIndex] = useState(0);
   const [drafts, setDrafts] = useState({});
   const [submittingId, setSubmittingId] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
+
+  // Keep activeIndex within bounds whenever followUps changes
+  useEffect(() => {
+    if (!Array.isArray(followUps) || followUps.length === 0) return;
+    setActiveIndex((prev) => {
+      if (prev >= followUps.length) {
+        const firstPending = followUps.findIndex((t) => !t.resolved);
+        return firstPending >= 0 ? firstPending : 0;
+      }
+      return prev;
+    });
+  }, [followUps]);
 
   if (!Array.isArray(followUps) || followUps.length === 0) {
     return null;
   }
 
   const base = (apiBaseUrl || '').replace(/\/$/, '');
+  const totalCount = followUps.length;
+  const safeIndex = Math.min(Math.max(0, activeIndex), totalCount - 1);
+  const ticket = followUps[safeIndex];
   const pendingCount = followUps.filter((t) => !t.resolved).length;
-  const resolvedCount = followUps.length - pendingCount;
+  const resolvedCount = totalCount - pendingCount;
 
-  const handleSubmitAnswer = async (e, ticket) => {
+  const handleSubmitAnswer = async (e) => {
     e.preventDefault();
     const answer = (drafts[ticket.id] || '').trim();
     if (!answer || !sessionId || !base) return;
@@ -52,16 +70,20 @@ export default function FollowUpQueuePanel({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error || `Could not save answer (HTTP ${res.status})`);
-      }
-
-      if (Array.isArray(data.allFollowUps) && onFollowUpsChange) {
-        onFollowUpsChange(data.allFollowUps);
-      } else if (data.ticket && onFollowUpsChange) {
-        onFollowUpsChange(
-          followUps.map((item) => (item.id === ticket.id ? data.ticket : item))
+        throw new Error(
+          data?.error || `Could not save answer (HTTP ${res.status})`
         );
       }
+
+      const nextList = Array.isArray(data.allFollowUps)
+        ? data.allFollowUps
+        : data.ticket
+          ? followUps.map((item) =>
+              item.id === ticket.id ? data.ticket : item
+            )
+          : followUps;
+
+      onFollowUpsChange?.(nextList);
       if (data.recipe && onRecipeChange) {
         onRecipeChange(data.recipe);
       }
@@ -71,12 +93,39 @@ export default function FollowUpQueuePanel({
         delete next[ticket.id];
         return next;
       });
+
+      // Automatically swipe/advance to the next unanswered question
+      const nextUnresolvedAfter = nextList.findIndex(
+        (item, idx) => idx > safeIndex && !item.resolved
+      );
+      if (nextUnresolvedAfter >= 0) {
+        setActiveIndex(nextUnresolvedAfter);
+      } else {
+        const anyUnresolved = nextList.findIndex((item) => !item.resolved);
+        if (anyUnresolved >= 0) {
+          setActiveIndex(anyUnresolved);
+        } else if (safeIndex < nextList.length - 1) {
+          setActiveIndex(safeIndex + 1);
+        }
+      }
     } catch (err) {
       setErrorMsg(err?.message || 'Could not save clarification answer.');
     } finally {
       setSubmittingId(null);
     }
   };
+
+  const isResolved = Boolean(ticket.resolved);
+  const isSaving = submittingId === ticket.id;
+  const imgSrc =
+    ticket.imageRef && base && sessionId
+      ? ticket.imageRef.startsWith('data:') ||
+        ticket.imageRef.startsWith('http')
+        ? ticket.imageRef
+        : `${base}/api/video-sessions/${encodeURIComponent(
+            sessionId
+          )}/frames/${encodeURIComponent(ticket.imageRef)}`
+      : null;
 
   return (
     <div className="followup-panel" aria-labelledby="followup-panel-heading">
@@ -88,8 +137,8 @@ export default function FollowUpQueuePanel({
               Quick Follow-Up Questions for {cookName}
             </h3>
             <p className="followup-subtitle">
-              Clarify approximate amounts or low-confidence steps after cooking.
-              Original speech stays preserved.
+              Answer one by one — Hindi &amp; English recipe cards update
+              automatically.
             </p>
           </div>
         </div>
@@ -99,7 +148,7 @@ export default function FollowUpQueuePanel({
           }`}
         >
           {pendingCount === 0
-            ? `All ${resolvedCount} clarified`
+            ? `All ${resolvedCount} clarified ✓`
             : `${pendingCount} pending`}
         </span>
       </div>
@@ -110,113 +159,146 @@ export default function FollowUpQueuePanel({
         </div>
       )}
 
-      <ul className="followup-list">
-        {followUps.map((ticket) => {
-          const isResolved = Boolean(ticket.resolved);
-          const isSaving = submittingId === ticket.id;
-          const imgSrc =
-            ticket.imageRef && base && sessionId
-              ? ticket.imageRef.startsWith('data:') ||
-                ticket.imageRef.startsWith('http')
-                ? ticket.imageRef
-                : `${base}/api/video-sessions/${encodeURIComponent(
-                    sessionId
-                  )}/frames/${encodeURIComponent(ticket.imageRef)}`
-              : null;
+      {/* Single Active Question Card (auto-slides to next after Save) */}
+      <div
+        key={ticket.id}
+        className={`followup-item followup-slide-card ${
+          isResolved ? 'is-resolved' : ''
+        }`}
+      >
+        <div className="followup-item-top">
+          {imgSrc && (
+            <img
+              src={imgSrc}
+              alt={`Moment at ${ticket.timestampFormatted || '00:00'}`}
+              className="followup-thumb"
+              loading="lazy"
+            />
+          )}
+          <div className="followup-item-body">
+            <div className="followup-meta-row">
+              {ticket.timestampFormatted && (
+                <span className="recipe-step-time">
+                  <Clock size={11} aria-hidden="true" />
+                  <span>{ticket.timestampFormatted}</span>
+                </span>
+              )}
+              <span
+                className={`followup-priority-tag is-${
+                  ticket.priority || 'medium'
+                }`}
+              >
+                {ticket.priority || 'medium'} priority
+              </span>
+              {isResolved && (
+                <span className="followup-answered-tag">
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                  <span>Answered</span>
+                </span>
+              )}
+            </div>
 
-          return (
-            <li
-              key={ticket.id}
-              className={`followup-item ${isResolved ? 'is-resolved' : ''}`}
-            >
-              <div className="followup-item-top">
-                {imgSrc && (
-                  <img
-                    src={imgSrc}
-                    alt={`Moment at ${ticket.timestampFormatted || '00:00'}`}
-                    className="followup-thumb"
-                    loading="lazy"
-                  />
-                )}
-                <div className="followup-item-body">
-                  <div className="followup-meta-row">
-                    {ticket.timestampFormatted && (
-                      <span className="recipe-step-time">
-                        <Clock size={11} aria-hidden="true" />
-                        <span>{ticket.timestampFormatted}</span>
-                      </span>
-                    )}
-                    <span
-                      className={`followup-priority-tag is-${
-                        ticket.priority || 'medium'
-                      }`}
-                    >
-                      {ticket.priority || 'medium'} priority
-                    </span>
-                    {isResolved && (
-                      <span className="followup-answered-tag">
-                        <CheckCircle2 size={12} aria-hidden="true" />
-                        <span>Answered</span>
-                      </span>
-                    )}
-                  </div>
+            <p className="followup-question">{ticket.question}</p>
 
-                  <p className="followup-question">{ticket.question}</p>
+            {ticket.metadata?.spokenText && (
+              <p className="followup-spoken-quote">
+                “{ticket.metadata.spokenText}”
+              </p>
+            )}
 
-                  {ticket.metadata?.spokenText && (
-                    <p className="followup-spoken-quote">
-                      “{ticket.metadata.spokenText}”
-                    </p>
-                  )}
-
-                  {isResolved ? (
-                    <div className="followup-saved-answer">
-                      <span className="followup-answer-label">
-                        {cookName}&apos;s clarification:
-                      </span>{' '}
-                      <span className="followup-answer-text">
-                        {ticket.answer}
-                      </span>
-                    </div>
-                  ) : (
-                    <form
-                      className="followup-answer-form"
-                      onSubmit={(e) => handleSubmitAnswer(e, ticket)}
-                    >
-                      <input
-                        type="text"
-                        className="followup-answer-input"
-                        value={drafts[ticket.id] || ''}
-                        onChange={(e) =>
-                          setDrafts((prev) => ({
-                            ...prev,
-                            [ticket.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="e.g., 2 tablespoons, 1 small katori, 5 minutes..."
-                        aria-label={`Answer for: ${ticket.question}`}
-                        disabled={isSaving}
-                      />
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm followup-save-btn"
-                        disabled={isSaving || !(drafts[ticket.id] || '').trim()}
-                      >
-                        {isSaving ? (
-                          <Loader2 size={14} className="spin-icon" aria-hidden="true" />
-                        ) : (
-                          <Send size={13} aria-hidden="true" />
-                        )}
-                        <span>{isSaving ? 'Saving...' : 'Save'}</span>
-                      </button>
-                    </form>
-                  )}
-                </div>
+            {isResolved ? (
+              <div className="followup-saved-answer">
+                <span className="followup-answer-label">
+                  {cookName}&apos;s clarification:
+                </span>{' '}
+                <span className="followup-answer-text">{ticket.answer}</span>
               </div>
-            </li>
-          );
-        })}
-      </ul>
+            ) : (
+              <form
+                className="followup-answer-form"
+                onSubmit={handleSubmitAnswer}
+              >
+                <input
+                  type="text"
+                  className="followup-answer-input"
+                  value={drafts[ticket.id] || ''}
+                  onChange={(e) =>
+                    setDrafts((prev) => ({
+                      ...prev,
+                      [ticket.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="e.g., 2 tablespoons, 1 cup, a little..."
+                  aria-label={`Answer for: ${ticket.question}`}
+                  disabled={isSaving}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm followup-save-btn"
+                  disabled={isSaving || !(drafts[ticket.id] || '').trim()}
+                >
+                  {isSaving ? (
+                    <Loader2
+                      size={14}
+                      className="spin-icon"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Send size={13} aria-hidden="true" />
+                  )}
+                  <span>{isSaving ? 'Saving...' : 'Save'}</span>
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Pagination Footer: ← Prev | 1 of N + Dots | Next → */}
+      <div className="followup-pager" aria-label="Follow-up question navigation">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm followup-nav-btn"
+          disabled={safeIndex === 0}
+          onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+        >
+          <ChevronLeft size={15} aria-hidden="true" />
+          <span>Prev</span>
+        </button>
+
+        <div className="followup-pager-center">
+          <span className="followup-counter">
+            {safeIndex + 1} of {totalCount}
+          </span>
+          <div className="followup-dots" role="tablist" aria-label="Questions">
+            {followUps.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={idx === safeIndex}
+                aria-label={`Question ${idx + 1} of ${totalCount}${
+                  item.resolved ? ' (answered)' : ''
+                }`}
+                className={`followup-dot ${
+                  idx === safeIndex ? 'is-active' : ''
+                } ${item.resolved ? 'is-done' : ''}`}
+                onClick={() => setActiveIndex(idx)}
+              />
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm followup-nav-btn"
+          disabled={safeIndex >= totalCount - 1}
+          onClick={() => setActiveIndex((i) => Math.min(totalCount - 1, i + 1))}
+        >
+          <span>Next</span>
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   );
 }

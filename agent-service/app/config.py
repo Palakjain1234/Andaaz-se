@@ -3,10 +3,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load agent-service/.env first, then fall back to ../backend/.env (never commit .env files)
+# Load ../backend/.env and agent-service/.env (override=True so updated keys take effect immediately)
 _SERVICE_ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(_SERVICE_ROOT / ".env", override=False)
-load_dotenv(_SERVICE_ROOT.parent / "backend" / ".env", override=False)
+
+
+def refresh_env() -> None:
+    """Re-reads .env files with override=True so rotated Bedrock keys apply without stale shell vars."""
+    backend_env = _SERVICE_ROOT.parent / "backend" / ".env"
+    service_env = _SERVICE_ROOT / ".env"
+    if backend_env.exists():
+        load_dotenv(backend_env, override=True)
+    if service_env.exists():
+        load_dotenv(service_env, override=True)
+
+
+refresh_env()
 
 DEFAULT_AWS_REGION = "ap-southeast-2"
 DEFAULT_BEDROCK_MODEL_ID = "qwen.qwen3-vl-235b-a22b-instruct"

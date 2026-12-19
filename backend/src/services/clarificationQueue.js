@@ -96,7 +96,8 @@ export class ClarificationQueue {
     const existing = this.#findMergeCandidate(
       field,
       safeTimestamp,
-      source
+      source,
+      metadata
     );
 
     if (existing) {
@@ -177,9 +178,29 @@ export class ClarificationQueue {
     return [...this.heap];
   }
 
-  #findMergeCandidate(field, timestampSeconds, incomingSource) {
+  #findMergeCandidate(field, timestampSeconds, incomingSource, incomingMetadata = {}) {
+    const incomingIng = String(incomingMetadata?.ingredient || '')
+      .trim()
+      .toLowerCase();
+
     return this.heap.find((item) => {
       if (item.resolved) return false;
+
+      // Never ask twice about the exact same ingredient's quantity in the same session
+      if (field === 'quantity' && incomingIng) {
+        const existingIng = String(item.metadata?.ingredient || '')
+          .trim()
+          .toLowerCase();
+        if (
+          existingIng &&
+          (existingIng === incomingIng ||
+            existingIng.includes(incomingIng) ||
+            incomingIng.includes(existingIng))
+        ) {
+          return true;
+        }
+      }
+
       const withinWindow =
         Math.abs(item.timestampSeconds - timestampSeconds) <=
         this.mergeWindowSeconds;
@@ -488,6 +509,99 @@ function ingredientMatches(ingredientName, terms) {
   return terms.some((t) => nameLower.includes(t) || t.includes(nameLower));
 }
 
+const EN_TO_HI_MEASUREMENT_PHRASES = [
+  [/\ba\s+little\s+bit\b/gi, 'थोड़ा सा'],
+  [/\blittle\s+bit\b/gi, 'थोड़ा सा'],
+  [/\ba\s+little\b/gi, 'थोड़ा सा'],
+  [/\bsome\s+amount\b/gi, 'थोड़ा सा'],
+  [/\bsome\b/gi, 'थोड़ा सा'],
+  [/\blittle\b/gi, 'थोड़ा सा'],
+  [/\bto\s+taste\b/gi, 'स्वादानुसार'],
+  [/\bas\s+(?:needed|required)\b/gi, 'जरूरत के हिसाब से'],
+  [/\btablespoons?\b|\btbsp\.?\b/gi, 'बड़ा चम्मच'],
+  [/\bteaspoons?\b|\btsp\.?\b/gi, 'छोटा चम्मच'],
+  [/\bspoons?\b/gi, 'चम्मच'],
+  [/\bcups?\b/gi, 'कप'],
+  [/\bkatoris?\b|\bbowls?\b/gi, 'कटोरी'],
+  [/\bpinches?\b|\bpinch\b/gi, 'चुटकी'],
+  [/\bglasses?\b|\bglass\b/gi, 'गिलास'],
+  [/\bhandfuls?\b/gi, 'मुट्ठी'],
+  [/\bpieces?\b/gi, 'टुकड़ा'],
+  [/\bkilograms?\b|\bkg\b/gi, 'किलो'],
+  [/\bgrams?\b|\bgram\b|\bgms?\b|\bgm\b/gi, 'ग्राम'],
+  [/\bmilliliters?\b|\bmillilitres?\b|\bml\b/gi, 'मिली'],
+  [/\bliters?\b|\blitres?\b/gi, 'लीटर'],
+  [/\bminutes?\b|\bmins?\b|\bmin\b/gi, 'मिनट'],
+  [/\bhalf\b/gi, 'आधा'],
+  [/\bquarter\b/gi, 'चौथाई'],
+  [/\bsmall\b/gi, 'छोटा'],
+  [/\bmedium\b/gi, 'मध्यम'],
+  [/\blarge\b|\bbig\b/gi, 'बड़ा'],
+  [/\bwater\b/gi, 'पानी'],
+  [/\bmilk\b/gi, 'दूध'],
+  [/\bsugar\b/gi, 'चीनी'],
+  [/\bghee\b/gi, 'घी'],
+  [/\bsalt\b/gi, 'नमक'],
+  [/\bcardamom\s+powder\b/gi, 'इलायची पाउडर'],
+  [/\bcardamom\b/gi, 'इलायची'],
+  [/\bginger\b/gi, 'अदरक'],
+  [/\btea\s+leaves?\b/gi, 'चाय पत्ती'],
+  [/\boil\b/gi, 'तेल'],
+  [/\bof\b/gi, ''],
+];
+
+const HI_TO_EN_MEASUREMENT_PHRASES = [
+  [/थो[डड़]़?ा\s*सा/gi, 'a little'],
+  [/थो[डड़]़?ा/gi, 'a little'],
+  [/[जज़]़?रा\s*सा/gi, 'a tiny bit'],
+  [/स्वादानुसार/gi, 'to taste'],
+  [/जरूरत\s*के\s*हिसाब\s*से/gi, 'as needed'],
+  [/ब[डड़]़?े?\s*चम्मच|ब[डड़]़?ा\s*चम्मच/gi, 'tbsp'],
+  [/छोटे?\s*चम्मच|छोटा\s*चम्मच/gi, 'tsp'],
+  [/चम्मच/gi, 'spoon'],
+  [/कटोरी/gi, 'katori'],
+  [/कप/gi, 'cup'],
+  [/चुटकी/gi, 'pinch'],
+  [/गिलास/gi, 'glass'],
+  [/मुट्ठी/gi, 'handful'],
+  [/टुक[डड़]़?े|टुक[डड़]़?ा/gi, 'piece'],
+  [/किलो/gi, 'kg'],
+  [/ग्राम/gi, 'g'],
+  [/मिली/gi, 'ml'],
+  [/लीटर/gi, 'L'],
+  [/मिनट/gi, 'min'],
+  [/आधा|आधी/gi, 'half'],
+  [/चौथाई/gi, 'quarter'],
+  [/पानी/gi, 'water'],
+  [/दूध/gi, 'milk'],
+  [/चीनी|शक्कर/gi, 'sugar'],
+  [/घी/gi, 'ghee'],
+  [/नमक/gi, 'salt'],
+  [/इलायची\s*पाउडर/gi, 'cardamom powder'],
+  [/इलायची/gi, 'cardamom'],
+  [/अदरक/gi, 'ginger'],
+];
+
+/**
+ * Localizes a short clarification quantity answer into Hindi (for the Hindi recipe card)
+ * or English (for the English recipe card) at $0.00 extra Bedrock cost.
+ */
+export function localizeQuantityAnswer(answer, targetLang) {
+  let text = String(answer || '').trim();
+  if (!text) return text;
+
+  const rules =
+    targetLang === 'hindi'
+      ? EN_TO_HI_MEASUREMENT_PHRASES
+      : HI_TO_EN_MEASUREMENT_PHRASES;
+
+  for (const [pattern, replacement] of rules) {
+    text = text.replace(pattern, replacement);
+  }
+
+  return text.replace(/\s{2,}/g, ' ').trim();
+}
+
 /**
  * Deterministically adjusts a bilingual recipe (Hindi + English) using a resolved
  * follow-up clarification answer — instant and $0.00 extra Bedrock tokens.
@@ -507,12 +621,13 @@ export function applyFollowUpAnswerToRecipe(recipe, ticket, answer) {
   for (const langKey of ['hindi', 'english']) {
     const doc = updated[langKey];
     if (!doc || typeof doc !== 'object') continue;
+    const localizedAnswer = localizeQuantityAnswer(cleanAnswer, langKey);
 
     // 1. Update matching ingredient quantity & mark as confirmed
     if (Array.isArray(doc.ingredients) && terms.length > 0) {
       for (const ing of doc.ingredients) {
         if (ingredientMatches(ing?.name, terms)) {
-          ing.quantity = cleanAnswer;
+          ing.quantity = localizedAnswer;
           ing.confidence = 'confirmed';
           ing.clarified = true;
           matchedAnyIngredient = true;
@@ -547,7 +662,7 @@ export function applyFollowUpAnswerToRecipe(recipe, ticket, answer) {
           : tsLabel
             ? `Confirmed (${tsLabel}): `
             : 'Confirmed: ';
-      const tipLine = `${prefix}${cleanAnswer}`;
+      const tipLine = `${prefix}${localizedAnswer}`;
       if (!doc.tips.includes(tipLine)) {
         doc.tips.push(tipLine);
       }
