@@ -147,6 +147,10 @@ describe('ClarificationQueue (priority + 5s window merge)', () => {
     assert.equal(localizeQuantityAnswer('some', 'english'), 'some');
     assert.equal(localizeQuantityAnswer('2 tablespoons', 'hindi'), '2 बड़ा चम्मच');
     assert.equal(localizeQuantityAnswer('1 कप पानी', 'english'), '1 cup water');
+    assert.equal(localizeQuantityAnswer('yes half glass', 'english'), '1/2 glass');
+    assert.equal(localizeQuantityAnswer('yes half glass', 'hindi'), '1/2 गिलास');
+    assert.equal(localizeQuantityAnswer('yeah, about 2 tbsp', 'hindi'), '2 बड़ा चम्मच');
+    assert.equal(localizeQuantityAnswer('yes', 'hindi', '~2 tsp'), '~2 छोटा चम्मच');
   });
 });
 

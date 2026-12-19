@@ -334,21 +334,29 @@ export function extractTicketsFromAutonomousSession({
 
     for (const q of quantities) {
       const conf = String(q?.confidence || '').toLowerCase();
-      const est = String(q?.estimated_quantity || q?.estimate || '').trim();
+      const est = String(
+        q?.approximate_estimate || q?.estimated_quantity || q?.estimate || ''
+      ).trim();
+      const hasUsefulPrediction =
+        Boolean(est) && !/^(unknown|unclear|none|n\/a|null)$/i.test(est);
       const isUncertain =
         conf === 'low' ||
+        conf === 'medium' ||
         !est ||
         /unknown|unclear|approx|vague/i.test(est);
 
       if (isUncertain) {
         const ingredient = q?.ingredient || obs.ingredients?.[0] || 'this ingredient';
+        const question = hasUsefulPrediction
+          ? `At ${tsFmt}, we estimated ${est} of ${ingredient} — is that right, or how much was added?`
+          : `At ${tsFmt}, approximately how much ${ingredient} was added?`;
         tickets.push({
           source: spokenText ? 'speech' : 'visual',
           field: 'quantity',
           confidence: conf || 'low',
           priority: conf === 'low' ? 'high' : 'medium',
           timestampSeconds: ts,
-          question: `At ${tsFmt}, approximately how much ${ingredient} was added?`,
+          question,
           reason:
             q?.uncertainty_note ||
             q?.visual_evidence ||
@@ -356,6 +364,7 @@ export function extractTicketsFromAutonomousSession({
           imageRef: imageFilename,
           metadata: {
             ingredient,
+            predictedEstimate: hasUsefulPrediction ? est : null,
             spokenText,
             stageLabel: obs.stage_label || obs.cooking_stage || '',
             observationId: obs.observation_id || null,
@@ -370,21 +379,32 @@ export function extractTicketsFromAutonomousSession({
       : [];
 
     if (notes.length > 0 && !addedForObs) {
-      tickets.push({
-        source: 'visual',
-        field: 'clarity',
-        confidence: 'low',
-        priority: 'medium',
-        timestampSeconds: ts,
-        question: `At ${tsFmt}, could you clarify: ${notes[0]}`,
-        reason: notes.join('; '),
-        imageRef: imageFilename,
-        metadata: {
-          spokenText,
-          stageLabel: obs.stage_label || obs.cooking_stage || '',
-          observationId: obs.observation_id || null,
-        },
-      });
+      const firstNote = notes[0];
+      const isGenericDisclaimer =
+        /exact quantity not measurable|visual estimate based on|cannot be visually verified|not measurable/i.test(
+          firstNote
+        );
+      const fallbackIng = obs.ingredients?.[0];
+      if (!isGenericDisclaimer || fallbackIng) {
+        tickets.push({
+          source: 'visual',
+          field: fallbackIng ? 'quantity' : 'clarity',
+          confidence: 'low',
+          priority: 'medium',
+          timestampSeconds: ts,
+          question: fallbackIng
+            ? `At ${tsFmt}, approximately how much ${fallbackIng} was added?`
+            : `At ${tsFmt}, could you confirm this step (${obs.stage_label || 'cooking step'})?`,
+          reason: notes.join('; '),
+          imageRef: imageFilename,
+          metadata: {
+            ingredient: fallbackIng || null,
+            spokenText,
+            stageLabel: obs.stage_label || obs.cooking_stage || '',
+            observationId: obs.observation_id || null,
+          },
+        });
+      }
     }
   }
 
@@ -491,8 +511,19 @@ function collectMatchTerms(ticket) {
     if (clean && clean.length >= 2) rawTerms.add(clean);
   };
 
-  addText(ticket?.metadata?.ingredient);
-  const combinedContext = `${ticket?.metadata?.ingredient || ''} ${ticket?.metadata?.spokenText || ''} ${ticket?.question || ''} ${(ticket?.reasons || []).join(' ')}`.toLowerCase();
+  const explicitIngredient = String(ticket?.metadata?.ingredient || '').trim().toLowerCase();
+  if (explicitIngredient) {
+    // Match strictly this specific ingredient and its bilingual aliases (never other ingredients in spokenText)
+    addText(explicitIngredient);
+    for (const group of BILINGUAL_INGREDIENT_ALIASES) {
+      if (group.some((alias) => explicitIngredient.includes(alias) || alias.includes(explicitIngredient))) {
+        for (const alias of group) rawTerms.add(alias);
+      }
+    }
+    return Array.from(rawTerms);
+  }
+
+  const combinedContext = `${ticket?.metadata?.spokenText || ''} ${ticket?.question || ''} ${(ticket?.reasons || []).join(' ')}`.toLowerCase();
 
   for (const group of BILINGUAL_INGREDIENT_ALIASES) {
     if (group.some((alias) => combinedContext.includes(alias))) {
@@ -532,8 +563,19 @@ const EN_TO_HI_MEASUREMENT_PHRASES = [
   [/\bmilliliters?\b|\bmillilitres?\b|\bml\b/gi, 'मिली'],
   [/\bliters?\b|\blitres?\b/gi, 'लीटर'],
   [/\bminutes?\b|\bmins?\b|\bmin\b/gi, 'मिनट'],
-  [/\bhalf\b/gi, 'आधा'],
-  [/\bquarter\b/gi, 'चौथाई'],
+  [/\bhalf\b/gi, '1/2'],
+  [/\bquarter\b/gi, '1/4'],
+  [/\bone\b/gi, '1'],
+  [/\btwo\b/gi, '2'],
+  [/\bthree\b/gi, '3'],
+  [/\bfour\b/gi, '4'],
+  [/\bfive\b/gi, '5'],
+  [/\bsix\b/gi, '6'],
+  [/\bseven\b/gi, '7'],
+  [/\beight\b/gi, '8'],
+  [/\bnine\b/gi, '9'],
+  [/\bten\b/gi, '10'],
+  [/\s+to\s+/gi, '–'],
   [/\bsmall\b/gi, 'छोटा'],
   [/\bmedium\b/gi, 'मध्यम'],
   [/\blarge\b|\bbig\b/gi, 'बड़ा'],
@@ -570,8 +612,33 @@ const HI_TO_EN_MEASUREMENT_PHRASES = [
   [/मिली/gi, 'ml'],
   [/लीटर/gi, 'L'],
   [/मिनट/gi, 'min'],
-  [/आधा|आधी/gi, 'half'],
-  [/चौथाई/gi, 'quarter'],
+  [/डे[डड़]़?/gi, '1.5'],
+  [/ढाई/gi, '2.5'],
+  [/आधा|आधी/gi, '1/2'],
+  [/चौथाई/gi, '1/4'],
+  [/एक/gi, '1'],
+  [/दो/gi, '2'],
+  [/तीन/gi, '3'],
+  [/चार/gi, '4'],
+  [/पा[ंँ]च/gi, '5'],
+  [/छह/gi, '6'],
+  [/सात/gi, '7'],
+  [/आठ/gi, '8'],
+  [/नौ/gi, '9'],
+  [/दस/gi, '10'],
+  [/\bhalf\b/gi, '1/2'],
+  [/\bquarter\b/gi, '1/4'],
+  [/\bone\b/gi, '1'],
+  [/\btwo\b/gi, '2'],
+  [/\bthree\b/gi, '3'],
+  [/\bfour\b/gi, '4'],
+  [/\bfive\b/gi, '5'],
+  [/\bsix\b/gi, '6'],
+  [/\bseven\b/gi, '7'],
+  [/\beight\b/gi, '8'],
+  [/\bnine\b/gi, '9'],
+  [/\bten\b/gi, '10'],
+  [/\s+to\s+/gi, '–'],
   [/पानी/gi, 'water'],
   [/दूध/gi, 'milk'],
   [/चीनी|शक्कर/gi, 'sugar'],
@@ -582,12 +649,50 @@ const HI_TO_EN_MEASUREMENT_PHRASES = [
   [/अदरक/gi, 'ginger'],
 ];
 
+const PURE_AFFIRMATIVE_RE =
+  /^(?:yes|yeah|yep|yup|ok|okay|sure|right|correct|exact|exactly|haan|han|ji|ha|हां|हाँ|जी|सही|ठीक\s*है)[!.\s]*$/i;
+
+const LEADING_FILLER_RE =
+  /^(?:(?:yes|yeah|yep|yup|no|nope|ok|okay|sure|well|actually|right|correct|haan|han|ji|nahi|nahin|हां|हाँ|जी|नहीं|ठीक\s*है|बस|लगभग|करीब|i\s+think|it\s+was|it's|its|she\s+added|we\s+added|add|added|about|around|approx\.?|approximately|roughly|maybe|probably|just|only|like)\b[\s,.:;-]*)+/i;
+
+const TRAILING_FILLER_RE =
+  /[\s,.:;-]+(?:only|approx\.?|approximately|roughly|i\s+think|maybe|probably|right|ok|okay|please|bas|lagbhag|बस|लगभग)[!.\s]*$/i;
+
+/**
+ * Strips conversational wrappers ("yes half glass", "haan ji about 2 tbsp")
+ * so the recipe card always displays a clean kitchen measurement rather than
+ * raw chat phrasing. If the user simply confirms ("yes" / "haan"), falls back
+ * to the AI's predicted estimate when available.
+ */
+export function cleanConversationalQuantity(answer, predictedEstimate = null) {
+  const raw = String(answer || '').trim();
+  if (!raw) return '';
+
+  if (PURE_AFFIRMATIVE_RE.test(raw) && predictedEstimate) {
+    return String(predictedEstimate).trim();
+  }
+
+  let cleaned = raw
+    .replace(LEADING_FILLER_RE, '')
+    .replace(TRAILING_FILLER_RE, '')
+    .replace(/^[,.:;\-\s]+|[,.:;\-\s]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  // If stripping removed everything (e.g. pure "yes" with no prediction), keep raw
+  if (!cleaned) {
+    return predictedEstimate ? String(predictedEstimate).trim() : raw;
+  }
+
+  return cleaned;
+}
+
 /**
  * Localizes a short clarification quantity answer into Hindi (for the Hindi recipe card)
  * or English (for the English recipe card) at $0.00 extra Bedrock cost.
  */
-export function localizeQuantityAnswer(answer, targetLang) {
-  let text = String(answer || '').trim();
+export function localizeQuantityAnswer(answer, targetLang, predictedEstimate = null) {
+  let text = cleanConversationalQuantity(answer, predictedEstimate);
   if (!text) return text;
 
   const rules =
@@ -621,7 +726,11 @@ export function applyFollowUpAnswerToRecipe(recipe, ticket, answer) {
   for (const langKey of ['hindi', 'english']) {
     const doc = updated[langKey];
     if (!doc || typeof doc !== 'object') continue;
-    const localizedAnswer = localizeQuantityAnswer(cleanAnswer, langKey);
+    const localizedAnswer = localizeQuantityAnswer(
+      cleanAnswer,
+      langKey,
+      ticket?.metadata?.predictedEstimate || null
+    );
 
     // 1. Update matching ingredient quantity & mark as confirmed
     if (Array.isArray(doc.ingredients) && terms.length > 0) {

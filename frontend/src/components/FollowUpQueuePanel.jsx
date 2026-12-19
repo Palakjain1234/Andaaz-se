@@ -50,9 +50,8 @@ export default function FollowUpQueuePanel({
   const pendingCount = followUps.filter((t) => !t.resolved).length;
   const resolvedCount = totalCount - pendingCount;
 
-  const handleSubmitAnswer = async (e) => {
-    e.preventDefault();
-    const answer = (drafts[ticket.id] || '').trim();
+  const submitAnswerValue = async (rawAnswer) => {
+    const answer = String(rawAnswer || '').trim();
     if (!answer || !sessionId || !base) return;
 
     setSubmittingId(ticket.id);
@@ -113,6 +112,11 @@ export default function FollowUpQueuePanel({
     } finally {
       setSubmittingId(null);
     }
+  };
+
+  const handleSubmitAnswer = async (e) => {
+    e.preventDefault();
+    await submitAnswerValue(drafts[ticket.id] || '');
   };
 
   const isResolved = Boolean(ticket.resolved);
@@ -204,6 +208,25 @@ export default function FollowUpQueuePanel({
               <p className="followup-spoken-quote">
                 “{ticket.metadata.spokenText}”
               </p>
+            )}
+
+            {ticket.metadata?.predictedEstimate && !isResolved && (
+              <div className="followup-estimate-row">
+                <span className="followup-estimate-pill">
+                  AI estimate: <strong>{ticket.metadata.predictedEstimate}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm followup-confirm-btn"
+                  disabled={isSaving}
+                  onClick={() =>
+                    submitAnswerValue(ticket.metadata.predictedEstimate)
+                  }
+                >
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <span>Confirm</span>
+                </button>
+              </div>
             )}
 
             {isResolved ? (

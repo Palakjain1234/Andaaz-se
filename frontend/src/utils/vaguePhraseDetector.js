@@ -25,13 +25,17 @@ const ASCII_WORD_CHAR_RE = /[A-Za-z0-9_]/;
  * phrases (e.g. "थोड़ा पानी डालें", "add a little water") match as a single unit.
  */
 export const DEFAULT_VAGUE_PHRASE_RULES = [
-  // Hindi — quantity / seasoning
-  { id: 'hi-thoda-paani-dalein', phrase: 'थोड़ा पानी डालें', language: 'hi', category: 'quantity' },
-  { id: 'hi-thoda-sa-paani-dalein', phrase: 'थोड़ा सा पानी डालें', language: 'hi', category: 'quantity' },
+  // Hindi — strictly "thoda sa"-style vague quantity words only
   { id: 'hi-jarurat-ke-hisab-se', phrase: 'जरूरत के हिसाब से', language: 'hi', category: 'quantity' },
   { id: 'hi-zarurat-ke-hisab-se', phrase: 'ज़रूरत के हिसाब से', language: 'hi', category: 'quantity' },
   { id: 'hi-swadanusar', phrase: 'स्वादानुसार', language: 'hi', category: 'quantity' },
   { id: 'hi-swad-ke-anusar', phrase: 'स्वाद के अनुसार', language: 'hi', category: 'quantity' },
+  { id: 'hi-andaaz-se', phrase: 'अंदाज़ से', language: 'hi', category: 'quantity' },
+  { id: 'hi-andaz-se', phrase: 'अंदाज से', language: 'hi', category: 'quantity' },
+  { id: 'hi-chutki-bhar', phrase: 'चुटकी भर', language: 'hi', category: 'quantity' },
+  { id: 'hi-mutthi-bhar', phrase: 'मुट्ठी भर', language: 'hi', category: 'quantity' },
+  { id: 'hi-itna-sa', phrase: 'इतना सा', language: 'hi', category: 'quantity' },
+  { id: 'hi-itni-si', phrase: 'इतनी सी', language: 'hi', category: 'quantity' },
   { id: 'hi-thoda-sa', phrase: 'थोड़ा सा', language: 'hi', category: 'quantity' },
   { id: 'hi-thoda-sa-alt', phrase: 'थोडा सा', language: 'hi', category: 'quantity' },
   { id: 'hi-thodi-si', phrase: 'थोड़ी सी', language: 'hi', category: 'quantity' },
@@ -44,20 +48,26 @@ export const DEFAULT_VAGUE_PHRASE_RULES = [
   { id: 'hi-zara-si', phrase: 'ज़रा सी', language: 'hi', category: 'quantity' },
   { id: 'hi-jara-si', phrase: 'जरा सी', language: 'hi', category: 'quantity' },
 
-  // Hindi — technique / doneness
+  // Hindi — visual before/after color, roasting & doneness cues
   { id: 'hi-achhe-se-bhunein', phrase: 'अच्छे से भूनें', language: 'hi', category: 'technique' },
   { id: 'hi-achhe-se-bhun', phrase: 'अच्छे से भून', language: 'hi', category: 'technique' },
   { id: 'hi-pakne-tak', phrase: 'पकने तक', language: 'hi', category: 'doneness' },
+  { id: 'hi-sunahara-hone-tak', phrase: 'सुनहरा होने तक', language: 'hi', category: 'doneness' },
 
-  // English — quantity / seasoning
-  { id: 'en-add-a-little-water', phrase: 'add a little water', language: 'en', category: 'quantity' },
+  // Hinglish & English — vague quantity & visual doneness cues
+  { id: 'en-thoda-sa', phrase: 'thoda sa', language: 'en', category: 'quantity' },
+  { id: 'en-thodi-si', phrase: 'thodi si', language: 'en', category: 'quantity' },
+  { id: 'en-zara-sa', phrase: 'zara sa', language: 'en', category: 'quantity' },
+  { id: 'en-itna-sa', phrase: 'itna sa', language: 'en', category: 'quantity' },
   { id: 'en-a-little-bit', phrase: 'a little bit', language: 'en', category: 'quantity' },
   { id: 'en-a-little', phrase: 'a little', language: 'en', category: 'quantity' },
+  { id: 'en-a-bit', phrase: 'a bit', language: 'en', category: 'quantity' },
+  { id: 'en-a-pinch', phrase: 'a pinch', language: 'en', category: 'quantity' },
+  { id: 'en-this-much', phrase: 'this much', language: 'en', category: 'quantity' },
   { id: 'en-some-amount', phrase: 'some amount', language: 'en', category: 'quantity' },
   { id: 'en-as-required', phrase: 'as required', language: 'en', category: 'quantity' },
+  { id: 'en-as-needed', phrase: 'as needed', language: 'en', category: 'quantity' },
   { id: 'en-to-taste', phrase: 'to taste', language: 'en', category: 'quantity' },
-
-  // English — technique / doneness
   { id: 'en-cook-until-done', phrase: 'cook until done', language: 'en', category: 'doneness' },
   { id: 'en-fry-well', phrase: 'fry well', language: 'en', category: 'technique' },
 ];

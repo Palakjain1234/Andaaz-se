@@ -202,6 +202,7 @@ def analyze_frame_group_with_qwen(
     *,
     recipe_name: str = "",
     cook_name: str = "Dadi",
+    prior_ingredients_context: list[str] | None = None,
     model: OpenAIModel | None = None,
 ) -> dict[str, Any]:
     """
@@ -243,28 +244,40 @@ def analyze_frame_group_with_qwen(
         if matched_phrases
         else ""
     )
+    prior_block = (
+        "Previously added ingredients & quantities in this dish so far (use for realistic culinary ratio sanity-checking): "
+        + "; ".join(prior_ingredients_context[:12])
+        + "\n"
+        if prior_ingredients_context
+        else ""
+    )
 
     prompt = (
         f"Recipe context: {recipe_name or 'Traditional home dish'} cooked by {cook_name or 'Dadi'}.\n"
         f"Moment window: {format_timestamp(start_ts)}–{format_timestamp(end_ts)} ({start_ts:.1f}s to {end_ts:.1f}s).\n"
+        f"{prior_block}"
         f"{vague_phrase_line}"
         f"Verbatim spoken transcript (do NOT translate or alter):\n{speech_block}\n\n"
         "STRICT GROUNDING RULE: Only report ingredients, utensils, gestures, quantities, and actions "
         "that are ACTUALLY VISIBLE in the frames or explicitly spoken. If something mentioned in speech "
         "cannot be visually verified in the pixels (e.g. obscured vessel, blurry/abstract frame), do NOT invent "
-        "visual details — set approximate_estimate and visual_anchor to null and record it in uncertainty_notes.\n\n"
-        "VISUAL QUANTITY ESTIMATION GUIDE (for 'थोड़ा सा', 'ज़रा सा', 'आधा', 'a little', etc.):\n"
-        "When an ingredient addition IS visible across the before/during/after frames, estimate a practical, "
-        "conservative household range using visible Indian kitchen reference anchors:\n"
+        "exact grams/ml — you may still give a realistic ratio-based household estimate (e.g. ~2 tsp for 2 cups milk) "
+        "with `confidence: \"low\"` so the post-cooking follow-up asks the user to confirm it.\n\n"
+        "VISUAL QUANTITY & RATIO ESTIMATION GUIDE (for 'थोड़ा सा', 'थोड़ी सी', 'ज़रा सा', 'इतना सा', 'a little', etc.):\n"
+        "1. Count distinct visible spoonfuls/scoops/pinches across the before/during/after frames (e.g. 1 level tsp vs 2 heaped tsp).\n"
+        "2. Use Indian kitchen visual anchors:\n"
         "- Pinch between fingers (चुटकी): pinch / ~1/8–1/4 tsp\n"
-        "- Small teaspoon (छोटा चम्मच): ~1 tsp\n"
-        "- Tablespoon / serving spoon (बड़ा चम्मच): ~1–2 tbsp\n"
+        "- Small teaspoon (छोटा चम्मच): ~1 tsp per scoop\n"
+        "- Tablespoon / serving spoon (बड़ा चम्मच): ~1–2 tbsp per scoop\n"
         "- Ladle / karchhi (करछी): ~1/4–1/3 cup\n"
         "- Small katori (छोटी कटोरी): ~1/2–3/4 cup\n"
         "- Handful (मुट्ठी): ~2–3 tbsp\n"
-        "- Pouring from vessel/packet: compare pan/pile coverage in BEFORE vs AFTER frames.\n"
-        "NEVER invent grams or ml from an uncalibrated image. Always explain which visible utensil/gesture "
-        "and before-vs-after change supports your estimate.\n\n"
+        "3. PROPORTIONAL RATIO CHECK: Always sanity-check your estimate against the previously added ingredients "
+        "(e.g., if 2 glasses/cups of milk were added, sugar should be a realistic ~2–4 tsp / 1–2 tbsp — never an "
+        "unrealistic 10 spoons). For any vague spoken quantity, keep `confidence` as `\"low\"` or `\"medium\"` so "
+        "the user gets a quick post-cooking confirmation prompt.\n"
+        "NEVER invent grams or ml from an uncalibrated image. Always explain which visible utensil/scoop count "
+        "and ingredient ratio supports your estimate.\n\n"
         "Inspect the attached cooking frames carefully and return ONLY a valid JSON object "
         "with these exact keys:\n"
         "{\n"
@@ -622,7 +635,9 @@ def generate_bilingual_recipe_with_qwen(
             )
 
     evidence_bundle = {
-        "recipe_name": recipe_name or "Family Recipe",
+        "recipe_name": recipe_name.strip()
+        if isinstance(recipe_name, str) and recipe_name.strip()
+        else "Auto-detect the exact dish name from the cooking frames and spoken transcript",
         "cook_name": cook_name or "Dadi",
         "explicit_spoken_measurements": explicit_measurements,
         "verbatim_transcripts": [
@@ -828,17 +843,39 @@ def run_autonomous_observations(
 
     new_observations: list[dict[str, Any]] = []
     next_obs_index = len(existing_observations) + 1
+
+    # Seed running ingredient context from earlier explicit spoken measurements + existing observations
+    prior_ingredients_context: list[str] = []
+    for seg in effective_transcripts:
+        explicit_meas = detect_explicit_measurements(str(seg.get("text") or ""))
+        if explicit_meas:
+            prior_ingredients_context.append(
+                f"{', '.join(explicit_meas)} ({str(seg.get('text') or '')[:60]})"
+            )
+    for prev_obs in existing_observations:
+        for q in prev_obs.get("quantities") or []:
+            ing = q.get("ingredient")
+            est = q.get("approximate_estimate") or q.get("raw_phrase")
+            if ing and est:
+                prior_ingredients_context.append(f"{ing}: {est}")
+
     for group in groups:
         obs = analyze_frame_group_with_qwen(
             group,
             effective_transcripts,
             recipe_name=recipe_name,
             cook_name=cook_name,
+            prior_ingredients_context=prior_ingredients_context,
             model=active_model,
         )
         obs["observation_id"] = f"obs_{next_obs_index:03d}"
         next_obs_index += 1
         new_observations.append(obs)
+        for q in obs.get("quantities") or []:
+            ing = q.get("ingredient")
+            est = q.get("approximate_estimate") or q.get("raw_phrase")
+            if ing and est:
+                prior_ingredients_context.append(f"{ing}: {est}")
 
     all_observations = existing_observations + new_observations
     all_observations.sort(key=lambda o: float(o.get("timestamp_start", 0.0)))

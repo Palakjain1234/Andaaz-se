@@ -159,7 +159,9 @@ function createSessionId() {
 export default function CookingSession() {
   const previewMode = isRecipePreviewMode();
   const [sessionId, setSessionId] = useState(createSessionId);
-  const [recipeName, setRecipeName] = useState('Gajar ka Halwa');
+  const [recipeName, setRecipeName] = useState(
+    previewMode ? 'Gajar ka Halwa' : ''
+  );
   const [cookName, setCookName] = useState('Dadi');
   const [isSessionFinished, setIsSessionFinished] = useState(previewMode);
   const [inputMode, setInputMode] = useState('upload'); // 'upload' (default) | 'live'
@@ -263,6 +265,11 @@ export default function CookingSession() {
         }
         if (data.recipe) {
           setRecipe(data.recipe);
+          const detectedTitle =
+            data.recipe.english?.title || data.recipe.hindi?.title || '';
+          if (detectedTitle) {
+            setRecipeName((prev) => (prev.trim() ? prev : detectedTitle));
+          }
         }
         if (Array.isArray(data.follow_ups)) {
           setFollowUps(data.follow_ups);
@@ -395,6 +402,7 @@ export default function CookingSession() {
     transcription.resetTranscription();
     audio.resetRecording();
     setSessionId(createSessionId());
+    setRecipeName('');
     setObservations([]);
     setRecipe(null);
     setFollowUps([]);
@@ -456,7 +464,7 @@ export default function CookingSession() {
             aria-label="Recipe Name"
             value={recipeName}
             onChange={(e) => setRecipeName(e.target.value)}
-            placeholder="Recipe name"
+            placeholder="Auto-detect dish (optional)"
             disabled={isSessionFinished || audio.isRecording}
           />
           <input

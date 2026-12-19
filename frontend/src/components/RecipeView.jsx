@@ -10,6 +10,45 @@ import {
 } from 'lucide-react';
 import FollowUpQueuePanel from './FollowUpQueuePanel';
 
+const QUANTITY_WORD_TO_DIGIT = [
+  [/डे[डड़]़?/gi, '1.5'],
+  [/ढाई/gi, '2.5'],
+  [/आधा|आधी/gi, '1/2'],
+  [/चौथाई/gi, '1/4'],
+  [/(^|\s)एक(?=\s|$)/gi, '$11'],
+  [/(^|\s)दो(?=\s|$)/gi, '$12'],
+  [/(^|\s)तीन(?=\s|$)/gi, '$13'],
+  [/(^|\s)चार(?=\s|$)/gi, '$14'],
+  [/(^|\s)पा[ंँ]च(?=\s|$)/gi, '$15'],
+  [/(^|\s)छह(?=\s|$)/gi, '$16'],
+  [/(^|\s)सात(?=\s|$)/gi, '$17'],
+  [/(^|\s)आठ(?=\s|$)/gi, '$18'],
+  [/(^|\s)नौ(?=\s|$)/gi, '$19'],
+  [/(^|\s)दस(?=\s|$)/gi, '$110'],
+  [/\bhalf\b/gi, '1/2'],
+  [/\bquarter\b/gi, '1/4'],
+  [/\bone\b/gi, '1'],
+  [/\btwo\b/gi, '2'],
+  [/\bthree\b/gi, '3'],
+  [/\bfour\b/gi, '4'],
+  [/\bfive\b/gi, '5'],
+  [/\bsix\b/gi, '6'],
+  [/\bseven\b/gi, '7'],
+  [/\beight\b/gi, '8'],
+  [/\bnine\b/gi, '9'],
+  [/\bten\b/gi, '10'],
+  [/\s+to\s+/gi, '–'],
+];
+
+function normalizeQuantityDigits(raw, fallback) {
+  let text = String(raw || '').trim();
+  if (!text) return fallback;
+  for (const [pattern, replacement] of QUANTITY_WORD_TO_DIGIT) {
+    text = text.replace(pattern, replacement);
+  }
+  return text.replace(/\s{2,}/g, ' ').trim();
+}
+
 export default function RecipeView({
   sessionId,
   apiBaseUrl,
@@ -47,7 +86,9 @@ export default function RecipeView({
           </div>
           <div className="recipe-loading-copy">
             <h2 className="recipe-hero-title">
-              Recipe loading… ({recipeName || `${cookName}'s Dish`})
+              {recipeName?.trim()
+                ? `Recipe loading… (${recipeName.trim()})`
+                : 'Identifying dish & loading recipe…'}
             </h2>
             <p className="card-subtitle">
               Preparing Hindi &amp; English ingredients with measurements and
@@ -247,7 +288,10 @@ export default function RecipeView({
                     </label>
                     <span className="recipe-dotted-leader" aria-hidden="true" />
                     <span className="recipe-dotted-qty">
-                      {item.quantity || (isHindi ? 'अंदाज़ से' : 'Approximate')}
+                      {normalizeQuantityDigits(
+                        item.quantity,
+                        isHindi ? 'अंदाज़ से' : 'Approximate'
+                      )}
                       {item.clarified && (
                         <span className="recipe-verified-badge">
                           {isHindi ? 'स्पष्ट' : 'Verified'}
