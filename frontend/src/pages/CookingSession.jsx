@@ -6,6 +6,7 @@ import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import AutonomousTimeline from '../components/AutonomousTimeline.jsx';
 import RecipeView from '../components/RecipeView.jsx';
 import CookingControls from '../components/CookingControls.jsx';
+import VideoUploadPanel from '../components/VideoUploadPanel.jsx';
 import { useCamera } from '../hooks/useCamera.js';
 import { useAudioRecorder } from '../hooks/useAudioRecorder.js';
 import { useLiveTranscription } from '../hooks/useLiveTranscription.js';
@@ -22,6 +23,7 @@ export default function CookingSession() {
   const [recipeName, setRecipeName] = useState('Gajar ka Halwa');
   const [cookName, setCookName] = useState('Dadi');
   const [isSessionFinished, setIsSessionFinished] = useState(false);
+  const [inputMode, setInputMode] = useState('live'); // 'live' | 'upload'
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [observations, setObservations] = useState([]);
   const [recipe, setRecipe] = useState(null);
@@ -74,13 +76,13 @@ export default function CookingSession() {
     });
   }, []);
 
-  // Request camera permission automatically when the session opens
+  // Request camera permission automatically when in live mode
   useEffect(() => {
-    if (!hasAttemptedAutoCameraRef.current) {
+    if (inputMode === 'live' && !hasAttemptedAutoCameraRef.current) {
       hasAttemptedAutoCameraRef.current = true;
       camera.startCamera();
     }
-  }, [camera.startCamera]);
+  }, [camera.startCamera, inputMode]);
 
   // Automatically poll backend for live autonomous observations & final bilingual recipe
   useEffect(() => {
@@ -203,6 +205,31 @@ export default function CookingSession() {
     }
   }, [announce, audio, camera, sessionId, transcription, videoRecorder]);
 
+  const handleSwitchMode = useCallback(
+    (nextMode) => {
+      if (nextMode === inputMode || audio.isRecording) return;
+      setInputMode(nextMode);
+      if (nextMode === 'upload') {
+        camera.stopCamera();
+        announce('Switched to Upload Video mode.');
+      } else {
+        camera.startCamera();
+        announce('Switched to Live Recording mode.');
+      }
+    },
+    [announce, audio.isRecording, camera, inputMode]
+  );
+
+  const handleUploadComplete = useCallback(
+    (result) => {
+      setIsSessionFinished(true);
+      setAnalysisError(null);
+      setAnalysisStatus(result?.analysis_status || 'processing');
+      announce('Video uploaded. Automatically generating your recipe below.');
+    },
+    [announce]
+  );
+
   const handleStartNewSession = useCallback(() => {
     videoRecorder.resetVideoRecording();
     transcription.resetTranscription();
@@ -214,9 +241,11 @@ export default function CookingSession() {
     setAnalysisStatus('idle');
     setAnalysisError(null);
     setIsSessionFinished(false);
-    camera.startCamera();
+    if (inputMode === 'live') {
+      camera.startCamera();
+    }
     announce('Started a new cooking session.');
-  }, [announce, audio, camera, transcription, videoRecorder]);
+  }, [announce, audio, camera, inputMode, transcription, videoRecorder]);
 
   const isPaused =
     !isSessionFinished && !audio.isRecording && audio.elapsedSeconds > 0;
@@ -295,6 +324,37 @@ export default function CookingSession() {
         </svg>
       </section>
 
+      {/* Input Mode Switch (Native radio controls for 2 mutually exclusive modes) */}
+      {!isSessionFinished && !audio.isRecording && (
+        <fieldset className="mode-switch">
+          <legend className="visually-hidden">Choose how to provide the cooking video</legend>
+          <div className="mode-switch-options">
+            <label className="mode-option">
+              <input
+                type="radio"
+                name="inputMode"
+                value="live"
+                className="visually-hidden"
+                checked={inputMode === 'live'}
+                onChange={() => handleSwitchMode('live')}
+              />
+              <span className="mode-option-label">Live Recording</span>
+            </label>
+            <label className="mode-option">
+              <input
+                type="radio"
+                name="inputMode"
+                value="upload"
+                className="visually-hidden"
+                checked={inputMode === 'upload'}
+                onChange={() => handleSwitchMode('upload')}
+              />
+              <span className="mode-option-label">Upload Video</span>
+            </label>
+          </div>
+        </fieldset>
+      )}
+
       {/* Automatically Generated Bilingual Recipe + Post-Session Follow-Up Q&A */}
       {isSessionFinished && (
         <RecipeView
@@ -310,47 +370,57 @@ export default function CookingSession() {
         />
       )}
 
-      {/* Mobile: exact vertical stack; Desktop: 2-column studio grid */}
-      <div className="studio-grid">
-        <div className="studio-primary-col">
-          <CameraPreview
-            videoRef={camera.videoRef}
-            status={camera.status}
-            error={camera.error}
-            canSwitchCamera={camera.canSwitchCamera}
-            isRecording={audio.isRecording}
-            isPaused={isPaused}
-            elapsedSeconds={audio.elapsedSeconds}
-            isSessionFinished={isSessionFinished}
-            onStartCamera={camera.startCamera}
-            onSwitchCamera={camera.switchCamera}
-          />
-        </div>
+      {inputMode === 'upload' && !isSessionFinished ? (
+        <VideoUploadPanel
+          sessionId={sessionId}
+          apiBaseUrl={apiBaseUrl}
+          recipeName={recipeName}
+          cookName={cookName}
+          onUploadComplete={handleUploadComplete}
+        />
+      ) : inputMode === 'live' ? (
+        /* Mobile: exact vertical stack; Desktop: 2-column studio grid */
+        <div className="studio-grid">
+          <div className="studio-primary-col">
+            <CameraPreview
+              videoRef={camera.videoRef}
+              status={camera.status}
+              error={camera.error}
+              canSwitchCamera={camera.canSwitchCamera}
+              isRecording={audio.isRecording}
+              isPaused={isPaused}
+              elapsedSeconds={audio.elapsedSeconds}
+              isSessionFinished={isSessionFinished}
+              onStartCamera={camera.startCamera}
+              onSwitchCamera={camera.switchCamera}
+            />
+          </div>
 
-        <div className="studio-secondary-col">
-          <AudioRecorder
-            status={audio.status}
-            error={audio.error}
-            elapsedSeconds={audio.elapsedSeconds}
-            isRecording={audio.isRecording}
-            isPaused={isPaused}
-            isSessionFinished={isSessionFinished}
-            segments={audio.segments}
-            onStartRecording={handleStartSession}
-            onPauseRecording={handlePauseSession}
-            onStopSession={handleFinishSession}
-          />
+          <div className="studio-secondary-col">
+            <AudioRecorder
+              status={audio.status}
+              error={audio.error}
+              elapsedSeconds={audio.elapsedSeconds}
+              isRecording={audio.isRecording}
+              isPaused={isPaused}
+              isSessionFinished={isSessionFinished}
+              segments={audio.segments}
+              onStartRecording={handleStartSession}
+              onPauseRecording={handlePauseSession}
+              onStopSession={handleFinishSession}
+            />
 
-          <TranscriptPanel
-            cookName={cookName}
-            isRecording={audio.isRecording}
-            connectionStatus={transcription.connectionStatus}
-            error={transcription.error}
-            finalSegments={transcription.finalSegments}
-            partialText={transcription.partialText}
-          />
+            <TranscriptPanel
+              cookName={cookName}
+              isRecording={audio.isRecording}
+              connectionStatus={transcription.connectionStatus}
+              error={transcription.error}
+              finalSegments={transcription.finalSegments}
+              partialText={transcription.partialText}
+            />
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Curated Key Cooking Moments Strip / Grid */}
       <AutonomousTimeline
@@ -362,15 +432,17 @@ export default function CookingSession() {
       />
 
       {/* Bottom Hero CTA + No Manual Photo Capture Note */}
-      <CookingControls
-        isRecording={audio.isRecording}
-        isPaused={isPaused}
-        isAudioRequesting={audio.status === 'requesting'}
-        isSessionFinished={isSessionFinished}
-        onStartSession={handleStartSession}
-        onFinishSession={handleFinishSession}
-        onStartNewSession={handleStartNewSession}
-      />
+      {(inputMode === 'live' || isSessionFinished) && (
+        <CookingControls
+          isRecording={audio.isRecording}
+          isPaused={isPaused}
+          isAudioRequesting={audio.status === 'requesting'}
+          isSessionFinished={isSessionFinished}
+          onStartSession={handleStartSession}
+          onFinishSession={handleFinishSession}
+          onStartNewSession={handleStartNewSession}
+        />
+      )}
     </main>
   );
 }

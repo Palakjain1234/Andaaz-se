@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config/env.js';
+import { createVideoStorageAdapter } from '../adapters/videoStorageAdapter.js';
 import {
   ClarificationQueue,
   extractTicketsFromAutonomousSession,
@@ -17,6 +18,27 @@ const DEFAULT_SESSIONS_ROOT = path.join(DEFAULT_DATA_ROOT, 'sessions');
 const DEFAULT_ABANDONED_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{3,80}$/;
 const SAFE_FRAME_FILENAME_RE = /^[A-Za-z0-9_.-]+\.(jpg|jpeg|png)$/i;
+const MIME_TO_VIDEO_EXT = {
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'video/x-matroska': '.mkv',
+  'video/x-msvideo': '.avi',
+  'video/x-m4v': '.m4v',
+};
+const ALLOWED_VIDEO_EXTS = new Set(Object.values(MIME_TO_VIDEO_EXT));
+
+function resolveVideoExtension(mimeType = '', fileName = '') {
+  const cleanMime = String(mimeType).split(';')[0].trim().toLowerCase();
+  if (MIME_TO_VIDEO_EXT[cleanMime]) {
+    return MIME_TO_VIDEO_EXT[cleanMime];
+  }
+  const ext = path.extname(String(fileName || '')).toLowerCase();
+  if (ALLOWED_VIDEO_EXTS.has(ext)) {
+    return ext;
+  }
+  return '.mp4';
+}
 
 function sanitizeSessionId(sessionId) {
   if (typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId)) {
@@ -179,6 +201,7 @@ export function createVideoSessionStore({
   agentServiceUrl = config.agentServiceUrl,
   fetchImpl = globalThis.fetch?.bind(globalThis),
   enableAutoAnalysis = true,
+  storageAdapter = createVideoStorageAdapter(),
 } = {}) {
   // Per-session write locks to prevent race conditions when concurrent chunks arrive
   const sessionLocks = new Map();
@@ -563,6 +586,89 @@ export function createVideoSessionStore({
         size_bytes: buffer.length,
         received_count: metadata.ordered_chunk_count,
         missing_sequences: metadata.missing_sequences,
+      };
+    });
+  }
+
+  /**
+   * Saves a pre-recorded full video file via the configured storage adapter
+   * (local disk by default, swappable to S3) and registers it for frame extraction.
+   */
+  async function saveUploadedVideo({
+    sessionId,
+    recipeName = '',
+    cookName = '',
+    mimeType = 'video/mp4',
+    fileName = '',
+    buffer,
+  }) {
+    const safeId = sanitizeSessionId(sessionId);
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new Error('Uploaded video must be a non-empty binary payload.');
+    }
+
+    const ext = resolveVideoExtension(mimeType, fileName);
+    const storedName = `uploaded${ext}`;
+    const sessionDir = getSessionDir(safeId);
+
+    return withSessionLock(safeId, async () => {
+      const saved = await storageAdapter.saveVideo({
+        sessionDir,
+        sessionId: safeId,
+        filename: storedName,
+        mimeType,
+        buffer,
+      });
+
+      const now = new Date().toISOString();
+      const existing = await readMetadata(safeId);
+      const metadata = existing || {
+        session_id: safeId,
+        recipe_name: '',
+        cook_name: '',
+        mime_type: mimeType,
+        status: 'uploaded',
+        created_at: now,
+        updated_at: now,
+        expected_total_chunks: 1,
+        chunks: {},
+        ordered_chunk_count: 0,
+        missing_sequences: [],
+        assembled_video_path: null,
+        transcript_segments: [],
+      };
+
+      if (recipeName) metadata.recipe_name = recipeName;
+      if (cookName) metadata.cook_name = cookName;
+      if (mimeType) metadata.mime_type = mimeType;
+      metadata.upload_mode = 'file_upload';
+      metadata.status = 'uploaded';
+      metadata.expected_total_chunks = 1;
+      metadata.assembled_video_path = saved.localPath;
+      metadata.video_storage = saved;
+      metadata.chunks = {
+        0: {
+          sequence_number: 0,
+          start_timestamp: 0,
+          end_timestamp: 0,
+          size_bytes: buffer.length,
+          filename: storedName,
+          relative_path: storedName,
+          received_at: now,
+        },
+      };
+      metadata.ordered_chunk_count = 1;
+      metadata.missing_sequences = [];
+      metadata.updated_at = now;
+
+      await writeMetadata(safeId, metadata);
+
+      return {
+        session_id: safeId,
+        local_path: saved.localPath,
+        storage: saved,
+        work_dir: sessionDir,
+        metadata,
       };
     });
   }
@@ -1036,6 +1142,7 @@ export function createVideoSessionStore({
     sessionsRoot,
     initSession,
     saveChunk,
+    saveUploadedVideo,
     appendTranscriptSegment,
     saveAudioClip,
     finalizeSession,

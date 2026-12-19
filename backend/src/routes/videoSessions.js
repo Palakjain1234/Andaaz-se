@@ -1,7 +1,12 @@
 import express from 'express';
+import { config } from '../config/env.js';
 import { defaultVideoSessionStore } from '../services/videoSessionService.js';
+import { transcribeUploadedVideo } from '../services/videoUploadTranscriber.js';
 
-export function createVideoSessionsRouter(store = defaultVideoSessionStore) {
+export function createVideoSessionsRouter(
+  store = defaultVideoSessionStore,
+  { transcribeVideoFn = transcribeUploadedVideo } = {}
+) {
   const router = express.Router();
 
   // Initialize a temporary local video recording session
@@ -23,6 +28,103 @@ export function createVideoSessionsRouter(store = defaultVideoSessionStore) {
       res.status(400).json({ error: err.message || 'Could not create video session.' });
     }
   });
+
+  // Upload a complete pre-recorded video file (local disk by default, swappable to S3),
+  // extract + transcribe its audio via Transcribe Streaming, and trigger recipe generation.
+  router.post(
+    '/:sessionId/upload',
+    express.raw({ type: '*/*', limit: '150mb' }),
+    async (req, res) => {
+      try {
+        const { sessionId } = req.params;
+        const recipeName = String(
+          req.headers['x-recipe-name'] ?? req.query.recipe_name ?? ''
+        ).trim();
+        const cookName = String(
+          req.headers['x-cook-name'] ?? req.query.cook_name ?? ''
+        ).trim();
+        const fileName = String(
+          req.headers['x-file-name'] ?? req.query.file_name ?? ''
+        ).trim();
+        const mimeType = String(
+          req.headers['x-mime-type'] ||
+            req.headers['content-type'] ||
+            'video/mp4'
+        );
+        const languageCode = String(
+          req.headers['x-language-code'] ?? req.query.language_code ?? 'hi-IN'
+        ).trim();
+        const autoTranscribe =
+          String(req.query.auto_transcribe ?? 'true').toLowerCase() !== 'false';
+        const autoFinalize =
+          String(req.query.auto_finalize ?? 'true').toLowerCase() !== 'false';
+
+        const saved = await store.saveUploadedVideo({
+          sessionId,
+          recipeName,
+          cookName,
+          mimeType,
+          fileName,
+          buffer: req.body,
+        });
+
+        let transcription = {
+          status: 'skipped',
+          duration_seconds: 0,
+          segment_count: 0,
+          segments: [],
+          error: null,
+        };
+
+        if (autoTranscribe && saved.local_path) {
+          transcription = await transcribeVideoFn({
+            videoPath: saved.local_path,
+            workDir: saved.work_dir,
+            region: config.awsRegion,
+            languageCode,
+          });
+
+          for (const segment of transcription.segments || []) {
+            await store.appendTranscriptSegment(sessionId, segment);
+          }
+        }
+
+        let sessionStatus = saved.metadata.status;
+        let analysisStatus = 'idle';
+
+        if (autoFinalize) {
+          const finalized = await store.finalizeSession({
+            sessionId,
+            expectedTotalChunks: 1,
+          });
+          if (finalized) {
+            sessionStatus = finalized.status;
+            analysisStatus = 'processing';
+            store.triggerFinalRecipeGeneration(sessionId);
+          }
+        }
+
+        res.status(201).json({
+          uploaded: true,
+          session_id: saved.session_id,
+          storage: saved.storage,
+          transcription: {
+            status: transcription.status,
+            duration_seconds: transcription.duration_seconds,
+            segment_count: transcription.segment_count,
+            error: transcription.error,
+          },
+          session_status: sessionStatus,
+          analysis_status: analysisStatus,
+        });
+      } catch (err) {
+        res.status(400).json({
+          uploaded: false,
+          error: err.message || 'Could not upload video file.',
+        });
+      }
+    }
+  );
 
   // Upload a single sequenced video chunk (raw binary body + metadata headers/query)
   router.post(
