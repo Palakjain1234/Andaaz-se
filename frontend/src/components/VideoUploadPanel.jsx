@@ -1,15 +1,18 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileVideo,
   Loader2,
-  Upload,
+  Video,
   X,
 } from 'lucide-react';
+import { formatTimestamp } from '../utils/formatTime.js';
 
-const MAX_UPLOAD_BYTES = 150 * 1024 * 1024; // Matches backend 150mb limit
-const ACCEPTED_TYPES = 'video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-m4v,video/x-msvideo,.mp4,.webm,.mov,.mkv,.m4v,.avi';
+const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
+const ACCEPTED_TYPES =
+  'video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-m4v,video/x-msvideo,.mp4,.webm,.mov,.mkv,.m4v,.avi';
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
@@ -17,49 +20,42 @@ function formatBytes(bytes) {
   return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
-/**
- * Pre-recorded video upload form wired to POST /api/video-sessions/:sessionId/upload.
- * Uses native <input type="file">, <progress>, and polite status announcements.
- */
 export default function VideoUploadPanel({
   sessionId,
   apiBaseUrl,
   recipeName,
+  onRecipeNameChange,
   cookName,
   onUploadStarted,
   onPhaseChange,
   onUploadComplete,
+  onVideoUrlChange,
+  onSwitchToLive,
+  transcriptSegments = [],
 }) {
   const headingId = useId();
+  const dishInputId = useId();
   const fileInputId = useId();
   const hintId = useId();
   const errorId = useId();
   const fileInputRef = useRef(null);
 
   const [selectedFile, setSelectedFile] = useState(null);
-  const [previewUrl, setPreviewUrl] = useState(null);
-  const [languageCode, setLanguageCode] = useState('hi-IN'); // 'hi-IN' | 'en-IN'
+  const [languageCode, setLanguageCode] = useState('hi-IN');
   const [isDragging, setIsDragging] = useState(false);
   const [phase, setPhase] = useState('idle'); // 'idle' | 'uploading' | 'transcribing' | 'done' | 'error'
   const [progress, setProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState(null);
-  const [transcriptionNote, setTranscriptionNote] = useState(null);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
 
   const updatePhase = (next) => {
     setPhase(next);
     onPhaseChange?.(next);
   };
 
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    };
-  }, [previewUrl]);
-
   const applyFile = (file) => {
     setErrorMsg(null);
-    setTranscriptionNote(null);
     updatePhase('idle');
     setProgress(0);
     setStatusMessage('');
@@ -76,17 +72,15 @@ export default function VideoUploadPanel({
       return;
     }
 
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    onVideoUrlChange?.(URL.createObjectURL(file));
   };
 
-  const handleClearFile = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  const handleClearFile = (e) => {
+    e.stopPropagation();
     setSelectedFile(null);
-    setPreviewUrl(null);
+    onVideoUrlChange?.(null);
     setErrorMsg(null);
-    setTranscriptionNote(null);
     updatePhase('idle');
     setProgress(0);
     setStatusMessage('');
@@ -98,6 +92,7 @@ export default function VideoUploadPanel({
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
+    if (isBusy) return;
     const file = e.dataTransfer?.files?.[0];
     if (file) applyFile(file);
   };
@@ -105,7 +100,7 @@ export default function VideoUploadPanel({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!selectedFile) {
-      setErrorMsg('Please choose a cooking video file before uploading.');
+      setErrorMsg('Choose a cooking video file before generating the recipe.');
       fileInputRef.current?.focus();
       return;
     }
@@ -114,7 +109,6 @@ export default function VideoUploadPanel({
     const url = `${base}/api/video-sessions/${encodeURIComponent(sessionId)}/upload`;
 
     setErrorMsg(null);
-    setTranscriptionNote(null);
     updatePhase('uploading');
     setProgress(0);
     setStatusMessage(`Uploading ${selectedFile.name}...`);
@@ -135,7 +129,7 @@ export default function VideoUploadPanel({
         setProgress(pct);
         if (pct >= 100) {
           updatePhase('transcribing');
-          setStatusMessage('Extracting audio & transcribing speech...');
+          setStatusMessage('Transcribing speech and analyzing frames...');
         }
       }
     };
@@ -157,23 +151,7 @@ export default function VideoUploadPanel({
 
       updatePhase('done');
       setProgress(100);
-      const txStatus = data?.transcription?.status;
-      if (txStatus === 'failed') {
-        setTranscriptionNote(
-          data?.transcription?.error?.message ||
-            'Audio transcription was skipped; continuing with visual frame analysis.'
-        );
-      } else if (txStatus === 'no_audio') {
-        setTranscriptionNote(
-          'No audio track detected in this video; continuing with visual frame analysis.'
-        );
-      } else if (txStatus === 'completed') {
-        setTranscriptionNote(
-          `Transcribed ${data.transcription.segment_count} spoken segment(s).`
-        );
-      }
-
-      setStatusMessage('Video uploaded. Generating bilingual recipe above...');
+      setStatusMessage('Video uploaded. Writing recipe...');
       onUploadComplete?.(data);
     };
 
@@ -187,77 +165,79 @@ export default function VideoUploadPanel({
   };
 
   const isBusy = phase === 'uploading' || phase === 'transcribing';
-  const pillLabel =
+  const showProgress = isBusy || phase === 'done';
+  const activeStep =
     phase === 'uploading'
-      ? `Uploading ${progress}%`
+      ? 0
       : phase === 'transcribing'
-        ? 'Transcribing...'
+        ? transcriptSegments.length > 0
+          ? 2
+          : 1
         : phase === 'done'
-          ? 'Uploaded'
-          : selectedFile
-            ? 'Video Ready'
-            : 'Ready';
+          ? 3
+          : -1;
+
+  const progressPercent =
+    phase === 'uploading'
+      ? Math.max(8, Math.round(progress * 0.35))
+      : phase === 'transcribing'
+        ? transcriptSegments.length > 0
+          ? 68
+          : 45
+        : phase === 'done'
+          ? 92
+          : 0;
 
   return (
-    <section className="card camera-card upload-card" aria-labelledby={headingId}>
-      <div className="card-header">
-        <div className="card-title-group">
-          <Upload size={18} className="card-icon" aria-hidden="true" />
-          <h2 id={headingId} className="card-title">
-            Upload Cooking Video
-          </h2>
-        </div>
-
-        <span
-          className={`status-pill ${
-            phase === 'transcribing' || phase === 'uploading'
-              ? 'is-blush-live'
-              : phase === 'done' || selectedFile
-                ? 'is-mint'
-                : 'is-neutral'
-          }`}
-        >
-          <span
-            className={`dot ${
-              phase === 'transcribing' || phase === 'uploading' ? 'is-pulsing' : ''
-            }`}
-            aria-hidden="true"
-          />
-          <span>{pillLabel}</span>
-        </span>
+    <section className="upload-workspace" aria-labelledby={headingId}>
+      <div className="upload-hero-copy">
+        <h1 id={headingId} className="upload-hero-title">
+          Turn any cooking video into a written recipe
+        </h1>
+        <p className="upload-hero-subtitle">
+          Upload a clip in Hindi or English. Get clean measurements, steps, and video timestamps.
+        </p>
       </div>
 
-      <form
-        className="upload-form"
-        aria-labelledby={headingId}
-        onSubmit={handleSubmit}
-        noValidate
-      >
-        <div className="upload-lang-row" role="group" aria-label="Spoken language in video">
-          <span className="upload-lang-label">Video speech:</span>
-          <div className="upload-lang-pills">
-            <button
-              type="button"
-              className={`btn btn-sm ${languageCode === 'hi-IN' ? 'btn-primary' : 'btn-ghost'}`}
-              aria-pressed={languageCode === 'hi-IN'}
-              disabled={isBusy}
-              onClick={() => setLanguageCode('hi-IN')}
-            >
-              हिन्दी / Hinglish
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${languageCode === 'en-IN' ? 'btn-primary' : 'btn-ghost'}`}
-              aria-pressed={languageCode === 'en-IN'}
-              disabled={isBusy}
-              onClick={() => setLanguageCode('en-IN')}
-            >
-              English
-            </button>
+      <form className="clean-upload-form" onSubmit={handleSubmit} noValidate>
+        <div className="clean-field-group">
+          <div className="clean-field-label-row">
+            <label htmlFor={dishInputId} className="clean-field-label">
+              Dish name <span className="clean-field-opt">(optional)</span>
+            </label>
+            <div className="segmented-pill is-compact" role="group" aria-label="Spoken language">
+              <button
+                type="button"
+                className={`segmented-item ${languageCode === 'hi-IN' ? 'is-active' : ''}`}
+                aria-pressed={languageCode === 'hi-IN'}
+                disabled={isBusy}
+                onClick={() => setLanguageCode('hi-IN')}
+              >
+                हिन्दी
+              </button>
+              <button
+                type="button"
+                className={`segmented-item ${languageCode === 'en-IN' ? 'is-active' : ''}`}
+                aria-pressed={languageCode === 'en-IN'}
+                disabled={isBusy}
+                onClick={() => setLanguageCode('en-IN')}
+              >
+                English
+              </button>
+            </div>
           </div>
+          <input
+            id={dishInputId}
+            type="text"
+            className="clean-text-input"
+            value={recipeName}
+            onChange={(e) => onRecipeNameChange?.(e.target.value)}
+            placeholder="e.g. Aloo Gobhi Masala"
+            disabled={isBusy}
+          />
         </div>
 
-        <div className="upload-field">
+        <div>
           <input
             ref={fileInputRef}
             id={fileInputId}
@@ -273,9 +253,7 @@ export default function VideoUploadPanel({
 
           <label
             htmlFor={fileInputId}
-            className={`upload-dropzone ${isDragging ? 'is-dragging' : ''} ${
-              selectedFile ? 'has-file' : ''
-            }`}
+            className={`clean-dropzone ${isDragging ? 'is-dragging' : ''} ${selectedFile ? 'has-file' : ''}`}
             onDragOver={(e) => {
               e.preventDefault();
               if (!isBusy) setIsDragging(true);
@@ -283,98 +261,157 @@ export default function VideoUploadPanel({
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
           >
-            <div className="upload-icon-ring" aria-hidden="true">
-              {selectedFile ? <FileVideo size={26} /> : <Upload size={26} />}
-            </div>
-            <span className="upload-dropzone-title">
-              {selectedFile
-                ? selectedFile.name
-                : 'Choose a cooking video or drag it here'}
+            <span className="clean-dropzone-icon" aria-hidden="true">
+              {selectedFile ? <FileVideo size={26} /> : <Video size={26} />}
             </span>
-            <span id={hintId} className="upload-dropzone-hint">
-              {selectedFile
-                ? `${formatBytes(selectedFile.size)} · Click to choose a different file`
-                : 'MP4, WebM, MOV, MKV, or AVI up to 150 MB'}
+
+            <span className="clean-dropzone-title">
+              {selectedFile ? selectedFile.name : 'Drop a cooking video here, or browse'}
             </span>
+
+            <span id={hintId} className="clean-dropzone-hint">
+              {selectedFile
+                ? `${formatBytes(selectedFile.size)} · Ready to extract recipe`
+                : 'MP4, MOV, or WebM · Up to 150 MB'}
+            </span>
+
+            {selectedFile && !isBusy && (
+              <button
+                type="button"
+                className="clean-clear-file"
+                onClick={handleClearFile}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>Remove</span>
+              </button>
+            )}
           </label>
         </div>
 
-        {previewUrl && (
-          <div className="upload-preview-wrap">
-            <video
-              controls
-              src={previewUrl}
-              className="upload-preview-video"
-              aria-label="Preview of selected cooking video"
-            />
-            {!isBusy && (
-              <button
-                type="button"
-                className="btn-upload-clear"
-                onClick={handleClearFile}
-              >
-                <X size={15} aria-hidden="true" />
-                <span>Remove video</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {isBusy && (
-          <div className="upload-progress-block">
-            <label htmlFor={`${fileInputId}-progress`} className="upload-progress-label">
-              {phase === 'uploading' ? `Uploading… ${progress}%` : 'Processing audio & frames…'}
-            </label>
-            <progress
-              id={`${fileInputId}-progress`}
-              className="upload-progress-bar"
-              max={100}
-              value={phase === 'uploading' ? progress : undefined}
-            />
-          </div>
-        )}
-
         {errorMsg && (
-          <div id={errorId} className="inline-alert" role="alert">
+          <div id={errorId} className="clean-alert" role="alert">
             <AlertCircle size={16} aria-hidden="true" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {transcriptionNote && (
-          <div className="upload-note" role="status" aria-live="polite">
-            <CheckCircle2 size={16} aria-hidden="true" />
-            <span>{transcriptionNote}</span>
-          </div>
-        )}
-
-        <div className="upload-actions">
+        <div className="clean-cta-stack">
           <button
             type="submit"
-            className="btn-hero-pill"
-            disabled={isBusy || !selectedFile}
+            className="btn-clean-primary"
+            disabled={isBusy}
           >
             {isBusy ? (
               <>
-                <Loader2 size={18} className="spin-icon" aria-hidden="true" />
+                <Loader2 size={16} className="spin-icon" aria-hidden="true" />
                 <span>
                   {phase === 'uploading'
-                    ? `Uploading ${progress}%…`
-                    : 'Transcribing & Analyzing…'}
+                    ? `Uploading (${progress}%)...`
+                    : 'Processing video...'}
                 </span>
               </>
             ) : (
-              <>
-                <Upload size={18} aria-hidden="true" />
-                <span>Upload &amp; Generate Recipe</span>
-              </>
+              <span>Generate Recipe</span>
             )}
           </button>
+
+          {onSwitchToLive && !isBusy && (
+            <button
+              type="button"
+              className="btn-text-link"
+              onClick={onSwitchToLive}
+            >
+              or record live
+            </button>
+          )}
+        </div>
+      </form>
+
+      {showProgress && (
+        <section className="clean-progress-section" aria-label="Recipe processing status">
+          <div className="clean-progress-head">
+            <span className="clean-progress-status">
+              {phase === 'uploading'
+                ? 'Uploading video'
+                : phase === 'transcribing'
+                  ? transcriptSegments.length > 0
+                    ? 'Analyzing frames'
+                    : 'Transcribing speech'
+                  : 'Writing recipe'}
+            </span>
+            <span className="clean-progress-pct">{progressPercent}%</span>
+          </div>
+
+          <div className="clean-progress-track">
+            <div
+              className="clean-progress-fill"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+
+          <div className="clean-steps-grid">
+            {['1. Uploading', '2. Transcribing', '3. Analyzing frames', '4. Writing recipe'].map(
+              (label, idx) => (
+                <span
+                  key={label}
+                  className={`clean-step-label ${
+                    idx === activeStep
+                      ? 'is-active'
+                      : idx < activeStep
+                        ? 'is-done'
+                        : ''
+                  }`}
+                >
+                  {label}
+                </span>
+              )
+            )}
+          </div>
+
+          <div className="clean-accordion">
+            <button
+              type="button"
+              className="clean-accordion-btn"
+              aria-expanded={transcriptOpen}
+              onClick={() => setTranscriptOpen((prev) => !prev)}
+            >
+              <span>Timestamped transcript</span>
+              <span className="clean-accordion-meta">
+                <span>
+                  {transcriptSegments.length} {transcriptSegments.length === 1 ? 'line' : 'lines'}
+                </span>
+                {transcriptOpen ? (
+                  <ChevronUp size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={16} aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            {transcriptOpen && (
+              <div className="clean-accordion-body">
+                {transcriptSegments.length === 0 ? (
+                  <p className="clean-empty-note">Waiting for spoken audio segments...</p>
+                ) : (
+                  transcriptSegments.map((seg, i) => (
+                    <div key={seg.id || i} className="clean-transcript-line">
+                      <span className="clean-ts-mono">
+                        {seg.timestampFormatted ||
+                          formatTimestamp(seg.timestampSeconds ?? seg.startTime ?? 0)}
+                      </span>
+                      <p className="clean-line-text">“{seg.text}”</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
           <p className="visually-hidden" role="status" aria-live="polite">
             {statusMessage}
           </p>
-        </div>
-      </form>
+        </section>
+      )}
     </section>
   );
 }
