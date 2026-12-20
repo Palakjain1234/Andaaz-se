@@ -18,23 +18,19 @@ Convert spoken Hindi or English cooking videos into structured bilingual recipes
 
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="assets/screenshots/01-upload.png" alt="1. Upload and Process screen" width="440" />
-      <br /><sub>1. Upload &amp; Process</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="assets/screenshots/02-recipe-hero.png" alt="2. Recipe header and final dish hero photo" width="440" />
-      <br /><sub>2. Recipe Header &amp; Final Dish Photo</sub>
+    <td align="center" colspan="2">
+      <img src="assets/screenshots/01-upload.png" alt="1. Upload and Live Transcript screen" width="440" />
+      <br /><sub>1. Upload &amp; Live Transcript</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/03-recipe-steps.png" alt="3. Ingredients and numbered preparation steps" width="440" />
-      <br /><sub>3. Ingredients &amp; Preparation Steps</sub>
+      <img src="assets/screenshots/02-recipe.png" alt="2. Recipe output screen" width="440" />
+      <br /><sub>2. Clean Recipe Output</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/04-video-proof.png" alt="4. Video and Transcript Proof workspace" width="440" />
-      <br /><sub>4. Video &amp; Transcript Proof</sub>
+      <img src="assets/screenshots/03-video-proof.png" alt="3. Video and Proof workspace" width="440" />
+      <br /><sub>3. Video &amp; Transcript Proof</sub>
     </td>
   </tr>
 </table>
