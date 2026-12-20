@@ -68,43 +68,45 @@ Convert spoken Hindi or English cooking videos into structured bilingual recipes
 ## Architecture & Data Flow
 
 ```mermaid
-flowchart TD
-  subgraph S1["1. Two Ways to Provide Video"]
-    direction LR
-    UPLOAD["Upload Video File"]
-    LIVE["Live Camera and Mic"]
-  end
+flowchart LR
+    subgraph A["01. VIDEO INPUT"]
+        direction TB
+        UPLOAD["Upload Video"]
+        LIVE["Live Camera + Mic"]
+    end
 
-  subgraph S2["2. Speech to Timestamped Text"]
-    TRANSCRIBE["AWS Transcribe Streaming"]
-  end
+    subgraph B["02. SPEECH & FRAME EXTRACTION"]
+        direction TB
+        TRANSCRIBE["AWS Transcribe<br/>Timestamped Text"]
+        FRAMES["OpenCV + FFmpeg<br/>Key Frames"]
+    end
 
-  subgraph S3["3. Event-Driven Frame Extraction"]
-    FRAMES["OpenCV + FFmpeg Key Frames"]
-  end
+    subgraph C["03. MULTIMODAL ANALYSIS"]
+        direction TB
+        QWEN["AWS Bedrock<br/>Qwen3-VL"]
+        QUEUE["Needs Confirmation<br/>Queue"]
+    end
 
-  subgraph S4["4. Multimodal Analysis and Clarification"]
-    QWEN["AWS Bedrock Qwen3-VL"]
-    QUEUE["Needs Confirmation Queue"]
-  end
+    subgraph D["04. FINAL OUTPUT"]
+        direction TB
+        RECIPE["Clean Recipe<br/>+ PDF Export"]
+        PROOF["Video + Frames<br/>+ Transcript Proof"]
+    end
 
-  subgraph S5["5. Final Output"]
-    RECIPE["Clean Recipe + PDF Export"]
-    PROOF["Video, Frames and Transcript Proof"]
-  end
+    UPLOAD --> TRANSCRIBE
+    LIVE --> TRANSCRIBE
+    UPLOAD --> FRAMES
+    LIVE --> FRAMES
 
-  UPLOAD --> TRANSCRIBE
-  LIVE --> TRANSCRIBE
-  TRANSCRIBE --> FRAMES
-  UPLOAD --> FRAMES
-  LIVE --> FRAMES
-  FRAMES --> QWEN
-  TRANSCRIBE --> QWEN
-  QWEN --> QUEUE
-  QUEUE --> RECIPE
-  QWEN --> RECIPE
-  FRAMES --> PROOF
-  TRANSCRIBE --> PROOF
+    TRANSCRIBE --> QWEN
+    FRAMES --> QWEN
+
+    QWEN --> QUEUE
+    QUEUE --> RECIPE
+    QWEN --> RECIPE
+
+    TRANSCRIBE --> PROOF
+    FRAMES --> PROOF
 ```
 
 - **Bilingual generation cost**: `generate_bilingual_recipe_with_qwen` executes two sequential LLM calls (`hindi` and `english`). Setting `RECIPE_MAX_OUTPUT_TOKENS` to `4096` prevents Devanagari JSON truncation (`MaxTokensReachedException`), at higher completion-token cost per run.
