@@ -39,7 +39,7 @@ Convert spoken Hindi or English cooking videos into structured bilingual recipes
   </tr>
 </table>
 
-## What We Solve (FAQ)
+## What We Solve 
 
 ### How do we measure "thoda sa" or "itna sa" when the cook never says a number?
 - **Problem:** Home cooks rarely measure oil, salt, or spices with spoons. They say "thoda sa" while pouring by eye, leaving audio-only transcripts completely unusable for beginners.
