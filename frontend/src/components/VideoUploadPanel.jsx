@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { formatTimestamp } from '../utils/formatTime.js';
 
-const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const ACCEPTED_TYPES =
   'video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-m4v,video/x-msvideo,.mp4,.webm,.mov,.mkv,.m4v,.avi';
 
@@ -67,7 +67,7 @@ export default function VideoUploadPanel({
     }
     if (file.size > MAX_UPLOAD_BYTES) {
       setErrorMsg(
-        `File is too large (${formatBytes(file.size)}). Maximum allowed size is 150 MB.`
+        `File is too large (${formatBytes(file.size)}). Maximum allowed size is 1 GB.`
       );
       return;
     }
@@ -272,7 +272,7 @@ export default function VideoUploadPanel({
             <span id={hintId} className="clean-dropzone-hint">
               {selectedFile
                 ? `${formatBytes(selectedFile.size)} · Ready to extract recipe`
-                : 'MP4, MOV, or WebM · Up to 150 MB'}
+                : 'MP4, MOV, or WebM · Up to 1 GB'}
             </span>
 
             {selectedFile && !isBusy && (
