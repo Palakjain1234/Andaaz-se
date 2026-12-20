@@ -32,6 +32,7 @@ export default function VideoUploadPanel({
   onVideoUrlChange,
   onSwitchToLive,
   transcriptSegments = [],
+  hideHero = false,
 }) {
   const headingId = useId();
   const dishInputId = useId();
@@ -189,15 +190,17 @@ export default function VideoUploadPanel({
           : 0;
 
   return (
-    <section className="upload-workspace" aria-labelledby={headingId}>
-      <div className="upload-hero-copy">
-        <h1 id={headingId} className="upload-hero-title">
-          Turn any cooking video into a written recipe
-        </h1>
-        <p className="upload-hero-subtitle">
-          Upload a clip in Hindi or English. Get clean measurements, steps, and video timestamps.
-        </p>
-      </div>
+    <section className="upload-workspace" aria-labelledby={hideHero ? undefined : headingId}>
+      {!hideHero && (
+        <div className="upload-hero-copy">
+          <h1 id={headingId} className="upload-hero-title">
+            Turn any cooking video into a written recipe
+          </h1>
+          <p className="upload-hero-subtitle">
+            Upload a clip in Hindi or English. Get clean measurements, steps, and video timestamps.
+          </p>
+        </div>
+      )}
 
       <form className="clean-upload-form" onSubmit={handleSubmit} noValidate>
         <div className="clean-field-group">
@@ -365,45 +368,6 @@ export default function VideoUploadPanel({
                   {label}
                 </span>
               )
-            )}
-          </div>
-
-          <div className="clean-accordion">
-            <button
-              type="button"
-              className="clean-accordion-btn"
-              aria-expanded={transcriptOpen}
-              onClick={() => setTranscriptOpen((prev) => !prev)}
-            >
-              <span>Timestamped transcript</span>
-              <span className="clean-accordion-meta">
-                <span>
-                  {transcriptSegments.length} {transcriptSegments.length === 1 ? 'line' : 'lines'}
-                </span>
-                {transcriptOpen ? (
-                  <ChevronUp size={16} aria-hidden="true" />
-                ) : (
-                  <ChevronDown size={16} aria-hidden="true" />
-                )}
-              </span>
-            </button>
-
-            {transcriptOpen && (
-              <div className="clean-accordion-body">
-                {transcriptSegments.length === 0 ? (
-                  <p className="clean-empty-note">Waiting for spoken audio segments...</p>
-                ) : (
-                  transcriptSegments.map((seg, i) => (
-                    <div key={seg.id || i} className="clean-transcript-line">
-                      <span className="clean-ts-mono">
-                        {seg.timestampFormatted ||
-                          formatTimestamp(seg.timestampSeconds ?? seg.startTime ?? 0)}
-                      </span>
-                      <p className="clean-line-text">“{seg.text}”</p>
-                    </div>
-                  ))
-                )}
-              </div>
             )}
           </div>
 

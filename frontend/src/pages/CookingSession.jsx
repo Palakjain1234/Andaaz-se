@@ -638,9 +638,7 @@ export default function CookingSession() {
 
       <main
         id="main-workspace"
-        className={`clean-main ${
-          isSessionFinished && activeTab === 'proof' ? 'is-wide' : ''
-        }`}
+        className="clean-main is-wide"
       >
         <div className="visually-hidden" aria-live="polite" aria-atomic="true">
           {liveAnnouncement}
@@ -648,19 +646,62 @@ export default function CookingSession() {
 
         {!isSessionFinished ? (
           inputMode === 'upload' ? (
-            <VideoUploadPanel
-              key={sessionId}
-              sessionId={sessionId}
-              apiBaseUrl={apiBaseUrl}
-              recipeName={recipeName}
-              onRecipeNameChange={setRecipeName}
-              cookName={cookName}
-              onPhaseChange={setUploadPhase}
-              onUploadComplete={handleUploadComplete}
-              onVideoUrlChange={handleVideoUrlChange}
-              onSwitchToLive={() => handleSwitchMode('live')}
-              transcriptSegments={uploadedSegments}
-            />
+            <div className="upload-oneview-shell">
+              <div className="upload-hero-banner">
+                <h1 className="upload-hero-title">
+                  Turn any cooking video into a{' '}
+                  <span className="upload-hero-accent">written recipe</span>
+                </h1>
+                <p className="upload-hero-subtitle">
+                  Upload a clip in Hindi or English. Get clean measurements,
+                  before &amp; after cooking cues, and synced video timestamps.
+                </p>
+              </div>
+
+              <div className="upload-oneview-grid">
+                <div className="upload-oneview-primary">
+                  <VideoUploadPanel
+                    key={sessionId}
+                    sessionId={sessionId}
+                    apiBaseUrl={apiBaseUrl}
+                    recipeName={recipeName}
+                    onRecipeNameChange={setRecipeName}
+                    cookName={cookName}
+                    onPhaseChange={setUploadPhase}
+                    onUploadComplete={handleUploadComplete}
+                    onVideoUrlChange={handleVideoUrlChange}
+                    onSwitchToLive={() => handleSwitchMode('live')}
+                    transcriptSegments={uploadedSegments}
+                    hideHero
+                  />
+                </div>
+
+                <aside className="upload-oneview-side" aria-label="Live Transcript">
+                  <TranscriptPanel
+                    cookName={cookName || 'Dadi'}
+                    isRecording={
+                      uploadPhase === 'uploading' || uploadPhase === 'transcribing'
+                    }
+                    connectionStatus={
+                      uploadPhase === 'uploading'
+                        ? 'connecting'
+                        : uploadPhase === 'transcribing'
+                          ? 'recording'
+                          : uploadPhase === 'error'
+                            ? 'error'
+                            : 'disconnected'
+                    }
+                    error={null}
+                    finalSegments={uploadedSegments}
+                    partialText={
+                      uploadPhase === 'transcribing' && uploadedSegments.length === 0
+                        ? 'Extracting audio and streaming to Amazon Transcribe...'
+                        : ''
+                    }
+                  />
+                </aside>
+              </div>
+            </div>
           ) : (
             <div className="live-studio-wrap">
               <div className="live-studio-topbar">

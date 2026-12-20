@@ -37,26 +37,52 @@ export default function VideoProofView({
 
     for (const obs of observations || []) {
       const obsFrames = obs.evidence_frames || [];
-      const first = obsFrames[0];
-      if (!first?.filename && !first?.directUrl) continue;
-      const key = first.filename || first.frame_id || first.directUrl;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({
-        id: first.frame_id || key,
-        filename: first.filename || key,
-        url:
-          first.directUrl ||
-          `${baseApi}/api/video-sessions/${encodeURIComponent(
-            sessionId
-          )}/frames/${encodeURIComponent(first.filename)}`,
-        timestampSec: Number(first.timestamp ?? obs.timestamp_start ?? 0),
-        timestampFormatted:
-          first.timestamp_formatted ||
-          obs.timestamp_formatted ||
-          formatTimestamp(first.timestamp ?? obs.timestamp_start ?? 0),
-        label: obs.stage_label || obs.summary || 'Cooking moment',
-      });
+      if (obsFrames.length === 0) continue;
+
+      // Pick before + after (or before + during) when available so users see the visual progression
+      const beforeFrame = obsFrames.find((f) => f.role === 'before');
+      const afterOrDuring =
+        obsFrames.find((f) => f.role === 'after') ||
+        obsFrames.find((f) => f.role === 'during_peak') ||
+        obsFrames.find((f) => f.role === 'during');
+      const chosen = [beforeFrame, afterOrDuring]
+        .filter(Boolean)
+        .filter((f, idx, arr) => arr.findIndex((x) => x.filename === f.filename) === idx);
+      const listToUse = chosen.length > 0 ? chosen : [obsFrames[0]];
+
+      for (const ef of listToUse) {
+        if (!ef?.filename && !ef?.directUrl) continue;
+        const key = ef.filename || ef.frame_id || ef.directUrl;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const rawRole = String(ef.role || '').toLowerCase();
+        const roleLabel =
+          rawRole === 'before'
+            ? 'Before'
+            : rawRole === 'after'
+              ? 'After'
+              : rawRole === 'during' || rawRole === 'during_peak'
+                ? 'During'
+                : 'Stage';
+        items.push({
+          id: ef.frame_id || key,
+          filename: ef.filename || key,
+          url:
+            ef.directUrl ||
+            `${baseApi}/api/video-sessions/${encodeURIComponent(
+              sessionId
+            )}/frames/${encodeURIComponent(ef.filename)}`,
+          timestampSec: Number(ef.timestamp ?? obs.timestamp_start ?? 0),
+          timestampFormatted:
+            ef.timestamp_formatted ||
+            obs.timestamp_formatted ||
+            formatTimestamp(ef.timestamp ?? obs.timestamp_start ?? 0),
+          role: rawRole || 'during',
+          roleLabel,
+          label: obs.stage_label || obs.summary || 'Cooking moment',
+          cue: obs.doneness_cue || obs.summary || '',
+        });
+      }
     }
 
     if (items.length === 0 && activeData?.steps) {
@@ -81,7 +107,7 @@ export default function VideoProofView({
       }
     }
 
-    return items.slice(0, 10);
+    return items.slice(0, 14);
   }, [activeData, baseApi, observations, sessionId]);
 
   // Build detected ingredients timeline from observations
@@ -264,13 +290,24 @@ export default function VideoProofView({
                       loading="lazy"
                     />
                     <div className="proof-frame-meta">
-                      <span
-                        className={`clean-ts-mono ${
-                          isSelected ? 'is-accent' : 'is-muted'
-                        }`}
-                      >
-                        {frame.timestampFormatted}
-                      </span>
+                      <div className="proof-frame-top-row">
+                        <span
+                          className={`clean-ts-mono ${
+                            isSelected ? 'is-accent' : 'is-muted'
+                          }`}
+                        >
+                          {frame.timestampFormatted}
+                        </span>
+                        {frame.roleLabel && (
+                          <span className={`proof-role-pill is-${frame.role || 'during'}`}>
+                            {frame.roleLabel}
+                          </span>
+                        )}
+                      </div>
+                      <span className="proof-frame-label">{frame.label}</span>
+                      {frame.cue && frame.cue !== frame.label && (
+                        <span className="proof-frame-cue">{frame.cue}</span>
+                      )}
                     </div>
                   </button>
                 );

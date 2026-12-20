@@ -184,108 +184,118 @@ export default function RecipeView({
   return (
     <article
       ref={cardRef}
-      className="clean-recipe-doc"
+      className="clean-recipe-doc editorial-recipe-sheet"
       aria-labelledby="generated-recipe-title"
     >
-      <header className="clean-recipe-header">
-        <h1 id="generated-recipe-title" className="clean-recipe-title">
-          {displayTitle}
-        </h1>
-
-        <div className="clean-meta-strip">
-          <span className="clean-meta-pill">{tagLabel}</span>
-          {activeData?.total_time && (
-            <span className="clean-meta-item">
-              <Clock size={15} aria-hidden="true" />
-              <span>{activeData.total_time}</span>
-            </span>
+      {/* Compact Editorial Top Header: Small Square Dish Icon + Title/Summary + Right Meta */}
+      <header className="editorial-recipe-top">
+        <div className="editorial-top-left">
+          {heroImageUrl && (
+            <img
+              src={heroImageUrl}
+              alt={displayTitle}
+              className="editorial-square-thumb"
+              loading="lazy"
+            />
           )}
+          <div className="editorial-title-stack">
+            <h1 id="generated-recipe-title" className="clean-recipe-title">
+              {displayTitle}
+            </h1>
+            {activeData?.summary && (
+              <p className="editorial-recipe-sub">{activeData.summary}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="editorial-top-meta">
           {activeData?.servings && (
             <span className="clean-meta-item">
               <Utensils size={15} aria-hidden="true" />
               <span>{activeData.servings}</span>
             </span>
           )}
+          {activeData?.total_time && (
+            <span className="clean-meta-item">
+              <Clock size={15} aria-hidden="true" />
+              <span>{activeData.total_time}</span>
+            </span>
+          )}
+          <span className="clean-meta-pill">{tagLabel}</span>
         </div>
       </header>
 
-      {heroImageUrl && (
-        <figure className="clean-hero-figure">
-          <img
-            src={heroImageUrl}
-            alt={displayTitle}
-            className="clean-hero-img"
-            loading="lazy"
-          />
-        </figure>
-      )}
+      {/* 2-Column Editorial Body (Ingredients Card on Left | Directions on Right) */}
+      <div className="editorial-two-col">
+        {activeData?.ingredients?.length > 0 && (
+          <section
+            className="editorial-ingredients-box"
+            aria-labelledby="ingredients-heading"
+          >
+            <h2 id="ingredients-heading" className="editorial-col-heading">
+              {isHindi ? 'सामग्री' : 'INGREDIENTS'}
+            </h2>
+            <ul className="clean-ingredients-list">
+              {activeData.ingredients.map((item, idx) => {
+                const qty = normalizeQuantityDigits(item.quantity, '');
+                const isEstimated =
+                  !item.clarified &&
+                  (item.confidence === 'low' ||
+                    /approx|estimated|अनुमान|स्वादानुसार|अंदाज़/i.test(qty));
 
-      <hr className="clean-hr" />
-
-      {activeData?.ingredients?.length > 0 && (
-        <section className="clean-recipe-section" aria-labelledby="ingredients-heading">
-          <h2 id="ingredients-heading" className="clean-section-label">
-            {isHindi ? 'सामग्री' : 'INGREDIENTS'}
-          </h2>
-          <ul className="clean-ingredients-list">
-            {activeData.ingredients.map((item, idx) => {
-              const qty = normalizeQuantityDigits(item.quantity, '');
-              const isEstimated =
-                !item.clarified &&
-                (item.confidence === 'low' ||
-                  /approx|estimated|अनुमान|स्वादानुसार|अंदाज़/i.test(qty));
-
-              return (
-                <li key={`ing-${idx}`} className="clean-ingredient-item">
-                  <span>
-                    {qty ? `${qty} ` : ''}
-                    {item.name}
-                  </span>
-                  {isEstimated && !/estimated|अनुमान/i.test(qty) && (
-                    <span className="clean-estimated-tag">
-                      {isHindi ? ' (अनुमानित)' : ' (estimated)'}
+                return (
+                  <li key={`ing-${idx}`} className="clean-ingredient-item">
+                    <span>
+                      {qty ? <strong>{qty} </strong> : null}
+                      {item.name}
                     </span>
-                  )}
+                    {isEstimated && !/estimated|अनुमान/i.test(qty) && (
+                      <span className="clean-estimated-tag">
+                        {isHindi ? ' (अनुमानित)' : ' (estimated)'}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {activeData?.steps?.length > 0 && (
+          <section
+            className="editorial-directions-col"
+            aria-labelledby="preparation-heading"
+          >
+            <h2 id="preparation-heading" className="editorial-col-heading">
+              {isHindi ? 'बनाने की विधि' : 'DIRECTIONS'}
+            </h2>
+            <ol className="clean-prep-list">
+              {activeData.steps.map((step, idx) => (
+                <li key={`step-${idx}`} className="clean-prep-item">
+                  <span className="clean-prep-num">{idx + 1}.</span>
+                  <p className="clean-prep-body">
+                    {step.instruction}
+                    {step.timestamp_formatted && (
+                      <button
+                        type="button"
+                        className="recipe-time-pill is-inline"
+                        onClick={() => onJumpToTimestamp?.(step)}
+                        title={
+                          isHindi
+                            ? 'वीडियो और प्रमाण में इस पल को देखें'
+                            : 'View this moment in Video & Proof'
+                        }
+                      >
+                        {step.timestamp_formatted}
+                      </button>
+                    )}
+                  </p>
                 </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-
-      <hr className="clean-hr" />
-
-      {activeData?.steps?.length > 0 && (
-        <section className="clean-recipe-section" aria-labelledby="preparation-heading">
-          <h2 id="preparation-heading" className="clean-section-label">
-            {isHindi ? 'बनाने की विधि' : 'PREPARATION'}
-          </h2>
-          <ol className="clean-prep-list">
-            {activeData.steps.map((step, idx) => (
-              <li key={`step-${idx}`} className="clean-prep-item">
-                <span className="clean-prep-num">{idx + 1}.</span>
-                <p className="clean-prep-body">
-                  {step.instruction}
-                  {step.timestamp_formatted && (
-                    <button
-                      type="button"
-                      className="recipe-time-pill is-inline"
-                      onClick={() => onJumpToTimestamp?.(step)}
-                      title={
-                        isHindi
-                          ? 'वीडियो और प्रमाण में इस पल को देखें'
-                          : 'View this moment in Video & Proof'
-                      }
-                    >
-                      {step.timestamp_formatted}
-                    </button>
-                  )}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+              ))}
+            </ol>
+          </section>
+        )}
+      </div>
 
       {activeData?.tips?.length > 0 && (
         <>
