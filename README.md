@@ -7,43 +7,104 @@ Convert spoken Hindi or English cooking videos into structured bilingual recipes
 ![Frontend: v0.1.0](https://img.shields.io/badge/frontend-0.1.0-green?style=flat-square)
 ![Agent Service: v0.1.0](https://img.shields.io/badge/agent--service-0.1.0-green?style=flat-square)
 
-## What This Project Is
+## Problem Statement
 
-Andaaz Se takes a spoken cooking video (pre-recorded upload or live browser recording) and outputs a structured bilingual recipe in Hindi and English, linked to extracted video frames, timestamped transcripts, and a clarification queue for uncertain quantities.
+> **Andaaz Se**
+> Record your dadi making gajar ka halwa and turn her running commentary into a recipe a first-timer can follow. Keep the cues that matter, like how the carrots should look before the milk goes in.
+>
+> **The hard part:** Lining up what she says with what she does, especially when "thoda sa" comes with a gesture the microphone can't capture.
 
-### Core Problems Solved
+## Screenshots
 
-- **Imprecise spoken measurements:** Home cooks use relative phrases (`"thoda sa"`, `"itna sa"`, visual color cues) that speech-only transcripts cannot quantify. The agent extracts frames around those exact timestamps and estimates household ranges grounded in the video.
-- **Multimodal token cost:** Sending an entire cooking video to a vision LLM exceeds token budgets and adds latency. Frame extraction is event-driven, bounded by `MAX_IMAGES_PER_QWEN_REQUEST` and `MAX_INPUT_TOKENS_PER_QWEN_REQUEST`.
-- **Cluttered recipe output:** Readers cooking in a kitchen need clean ingredients and chronological steps without raw transcript logs interrupting them. The UI separates the cook-ready `Recipe` tab from the `Video & Proof` tab.
-- **Unverified AI guesses:** Low-confidence quantities are never silently presented as exact facts. Uncertain items are flagged in the recipe and routed into the `Needs confirmation` queue so confirming or overriding updates the saved recipe.
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/01-upload.png" alt="1. Upload and Process screen" width="440" />
+      <br /><sub>1. Upload &amp; Process</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/02-recipe-hero.png" alt="2. Recipe header and final dish hero photo" width="440" />
+      <br /><sub>2. Recipe Header &amp; Final Dish Photo</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/03-recipe-steps.png" alt="3. Ingredients and numbered preparation steps" width="440" />
+      <br /><sub>3. Ingredients &amp; Preparation Steps</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/04-video-proof.png" alt="4. Video and Transcript Proof workspace" width="440" />
+      <br /><sub>4. Video &amp; Transcript Proof</sub>
+    </td>
+  </tr>
+</table>
+
+## What We Solve 
+
+### How do we measure "thoda sa" or "itna sa" when the cook never says a number?
+- **Problem:** Home cooks rarely measure oil, salt, or spices with spoons. They say "thoda sa" while pouring by eye, leaving audio-only transcripts completely unusable for beginners.
+- **How we solve it:** Our Hindi/Hinglish cue detector flags vague phrases with word-level timestamps, pulls video frames around that pour, estimates a household range via Bedrock Qwen3-VL, and queues uncertain amounts in **Needs confirmation** for one-click approval or override.
+
+### How does a first-timer know how food should look before the next step?
+- **Problem:** Timing alone fails in home cooking because burner heat and pan thickness vary. Beginners cannot tell when carrots are properly roasted before pouring in milk.
+- **How we solve it:** We extract timestamped before, during, and after frames around each cooking transition so readers can verify texture, color, and doneness inside **Video & Proof**, while placing one final dish photo above the clean **Recipe** tab.
+
+### What happens when the cook stays silent during boiling, simmering, or slow frying?
+- **Problem:** Long stretches of a cooking video contain zero speech while oil heats, milk reduces, or vegetables steam. Transcript-triggered pipelines miss those visual stages entirely.
+- **How we solve it:** Frame extraction combines spoken cues with visual-transition detection so silent cooking changes still produce keyframes and observations. In live recording mode, cooks can pause during long boils and resume without losing earlier transcript segments.
+
+### How do we line up what the cook says with what happens on camera?
+- **Problem:** Cooks often explain an ingredient seconds before or after touching the pan. Plain transcripts drift away from the video, forcing readers to scrub manually forever.
+- **How we solve it:** AWS Transcribe word-level timestamps stay attached to every spoken line, extracted frame, and recipe step. Clicking any timestamp in **Recipe**, **Ingredients detected**, or **Transcript** switches to **Video & Proof** and jumps directly to that exact second.
+
+### How do we keep the final recipe readable while still keeping video proof?
+- **Problem:** Mixing raw transcripts, confidence warnings, and mid-step video snapshots into one page makes cooking exhausting. A user in the kitchen needs plain steps without visual clutter.
+- **How we solve it:** We split the output into two tabs. **Recipe** shows only the title, dish photo, time, servings, ingredients, numbered preparation steps, and print-ready PDF export. **Video & Proof** holds the player, frames, transcript, and confirmation controls.
+
+### How do we control AI cost when processing full cooking videos?
+- **Problem:** Sending every frame of a fifteen-minute cooking video to a multimodal LLM drains token budgets quickly, increases latency, and often triggers output truncation failures.
+- **How we solve it:** Our agent extracts only key event-driven frames, enforces `MAX_IMAGES_PER_QWEN_REQUEST` and `MAX_INPUT_TOKENS_PER_QWEN_REQUEST` compaction budgets before calling Bedrock Qwen3-VL, and keeps `RECIPE_MAX_OUTPUT_TOKENS` at `4096` so complete Hindi and English recipes finish without truncation.
 
 ## Architecture & Data Flow
 
 ```mermaid
-flowchart LR
-  subgraph UploadFlow["Approach 1: Upload Video Flow"]
-    U1[React Upload UI :5173] --> U2["POST /api/video-sessions/:id/upload"]
-    U2 --> U3[FFmpeg PCM Extraction]
-    U3 --> U4[AWS Transcribe Streaming]
+flowchart TD
+  subgraph S1["1. Two Ways to Provide Video"]
+    direction LR
+    UPLOAD["Upload Video File"]
+    LIVE["Live Camera and Mic"]
   end
 
-  subgraph LiveFlow["Approach 2: Live Recording Flow"]
-    L1["Browser Camera and Mic"] --> L2["WS /ws/transcribe"]
-    L2 --> L3[AWS Transcribe Streaming]
-    L1 --> L4["POST /chunks and /audio"]
+  subgraph S2["2. Speech to Timestamped Text"]
+    TRANSCRIBE["AWS Transcribe Streaming"]
   end
 
-  U4 --> STORE[Local Session Data / S3 Adapter]
-  L3 --> STORE
-  L4 --> STORE
-  U2 --> AGENT[FastAPI Agent Service :8001]
-  L4 --> AGENT
-  STORE --> AGENT
-  AGENT --> FRAMES[OpenCV + FFmpeg Frame Extractor]
-  FRAMES --> BEDROCK[AWS Bedrock Mantle Qwen3-VL]
-  BEDROCK --> STORE
-  STORE --> UI_OUT["Recipe & Video Proof UI + PDF Print"]
+  subgraph S3["3. Event-Driven Frame Extraction"]
+    FRAMES["OpenCV + FFmpeg Key Frames"]
+  end
+
+  subgraph S4["4. Multimodal Analysis and Clarification"]
+    QWEN["AWS Bedrock Qwen3-VL"]
+    QUEUE["Needs Confirmation Queue"]
+  end
+
+  subgraph S5["5. Final Output"]
+    RECIPE["Clean Recipe + PDF Export"]
+    PROOF["Video, Frames and Transcript Proof"]
+  end
+
+  UPLOAD --> TRANSCRIBE
+  LIVE --> TRANSCRIBE
+  TRANSCRIBE --> FRAMES
+  UPLOAD --> FRAMES
+  LIVE --> FRAMES
+  FRAMES --> QWEN
+  TRANSCRIBE --> QWEN
+  QWEN --> QUEUE
+  QUEUE --> RECIPE
+  QWEN --> RECIPE
+  FRAMES --> PROOF
+  TRANSCRIBE --> PROOF
 ```
 
 - **Bilingual generation cost**: `generate_bilingual_recipe_with_qwen` executes two sequential LLM calls (`hindi` and `english`). Setting `RECIPE_MAX_OUTPUT_TOKENS` to `4096` prevents Devanagari JSON truncation (`MaxTokensReachedException`), at higher completion-token cost per run.
