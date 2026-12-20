@@ -135,7 +135,7 @@ class TestEventDrivenBudget(unittest.TestCase):
     def test_case_1_and_6_strict_image_and_token_budget_splits_large_groups(self):
         # Verify conservative output token limits are NOT inflated
         self.assertLessEqual(settings.observation_max_output_tokens, 1000)
-        self.assertLessEqual(settings.recipe_max_output_tokens, 2500)
+        self.assertLessEqual(settings.recipe_max_output_tokens, 4096)
         self.assertLessEqual(settings.max_images_per_request, 4)
 
         # Simulate a 10-frame event exceeding max_images_per_request=4

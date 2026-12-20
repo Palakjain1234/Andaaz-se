@@ -33,7 +33,7 @@ export function createVideoSessionsRouter(
   // extract + transcribe its audio via Transcribe Streaming, and trigger recipe generation.
   router.post(
     '/:sessionId/upload',
-    express.raw({ type: '*/*', limit: '150mb' }),
+    express.raw({ type: '*/*', limit: '1gb' }),
     async (req, res) => {
       try {
         const { sessionId } = req.params;
