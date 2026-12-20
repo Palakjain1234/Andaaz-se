@@ -490,46 +490,62 @@ def _generate_single_language_recipe(
     (Devanagari) and English never exceed conservative output token limits.
     """
     lang_desc = "Hindi (Devanagari script)" if language == "hindi" else "English"
+    taste_fallback = "स्वादानुसार / आवश्यकतानुसार" if language == "hindi" else "to taste / as needed"
     prompt = (
-        f"Using ONLY the chronological observations, explicit spoken measurements, and verbatim transcripts below, "
-        f"generate a concise structured recipe in {lang_desc}.\n\n"
+        f"Using the full spoken transcript and chronological visual observations below, "
+        f"write a complete, cook-from-scratch recipe in {lang_desc} that anyone can follow from start to finish.\n\n"
         f"Session Evidence JSON:\n{json.dumps(evidence_bundle, ensure_ascii=False, separators=(',', ':'))}\n\n"
         "Return ONLY a valid JSON object with this exact structure:\n"
         "{\n"
-        f'  "title": "{lang_desc} recipe title",\n'
+        f'  "title": "{lang_desc} dish title",\n'
+        f'  "cuisine_tag": "Short 1-2 word regional/style tag in {lang_desc} (e.g. North Indian / Homemade)",\n'
+        f'  "servings": "Estimated yield in {lang_desc} (e.g. 3-4 servings / 4 लोगों के लिए)",\n'
+        f'  "total_time": "Estimated total cook time in {lang_desc} (e.g. 30 mins / 30 मिनट)",\n'
         f'  "summary": "Short 1-2 sentence overview in {lang_desc}",\n'
         '  "ingredients": [\n'
-        '    { "name": "ingredient", "quantity": "exact spoken measurement OR visually supported household range OR unspecified", "confidence": "low"|"medium"|"high", "note": "short cue" }\n'
+        f'    {{ "name": "ingredient", "quantity": "exact spoken measurement OR visually supported household range OR \'{taste_fallback}\'", "confidence": "low"|"medium"|"high", "note": "short cue" }}\n'
         "  ],\n"
         '  "steps": [\n'
-        f'    {{ "step_number": 1, "instruction": "Clear concise step in {lang_desc}", "visual_cues": "colour/texture cue or null", "timestamp_sec": 0.0, "evidence_frame_ids": [] }}\n'
+        '    {\n'
+        '      "step_number": 1,\n'
+        f'      "stage_label": "2-3 word stage title in {lang_desc}",\n'
+        f'      "instruction": "Complete, clear kitchen-ready step in {lang_desc}",\n'
+        f'      "visual_cues": "colour/texture cue in {lang_desc} or null",\n'
+        '      "timestamp_sec": 0.0,\n'
+        '      "evidence_frame_ids": [],\n'
+        '      "original_speech_excerpts": [{ "text": "verbatim spoken quote if relevant", "translation": "short English translation" }]\n'
+        '    }\n'
         "  ],\n"
-        f'  "tips": ["Concise traditional tips & implicit techniques in {lang_desc}"],\n'
+        f'  "tips": ["Concise practical tips & techniques in {lang_desc}"],\n'
         f'  "uncertainties": ["Uncertain quantities/timings noted honestly in {lang_desc}"]\n'
         "}\n"
         "Strict rules:\n"
+        "- Synthesize ALL cooking steps chronologically from prep/heating through tempering, main cooking, seasoning, and finishing using the full transcript + visual observations (do NOT return only isolated edge-case clips).\n"
         "- Preserve explicit spoken measurements verbatim (e.g. '2 tablespoons', '100 grams', 'एक कप').\n"
-        "- NEVER invent grams, ml, temperatures, or cooking durations not present in the evidence.\n"
-        "- When an observation has a visually supported `approximate_estimate` and `visual_anchor` for a vague phrase (like 'थोड़ा सा'), include that approximate household range and note the visual basis.\n"
-        "- If `approximate_estimate` is null, keep the quantity unspecified and note the uncertainty.\n"
-        "- NEVER ask questions to Dadi or the user. Keep JSON compact and chronological."
+        "- NEVER fabricate grams, ml, or exact temperatures not supported by speech or visual evidence.\n"
+        "- When an observation has a visually supported `approximate_estimate` and `visual_anchor` for a vague phrase (like 'थोड़ा सा'), include that approximate household range and mark confidence as 'low' or 'medium'.\n"
+        f"- If no amount is given and `approximate_estimate` is null, write natural phrasing like '{taste_fallback}' (NEVER write literal 'unspecified') with confidence 'low' and note it in uncertainties.\n"
+        "- Never ask questions in the recipe JSON. Keep JSON compact and valid."
     )
 
     agent = Agent(
         model=active_model,
         system_prompt=(
-            f"You are Andaaz Se's culinary archivist writing a concise, evidence-grounded "
-            f"{lang_desc} recipe. Never fabricate measurements, never ask questions, "
-            "and output ONLY valid compact JSON."
+            f"You are Andaaz Se's culinary editor writing a polished, complete, "
+            f"evidence-grounded {lang_desc} recipe ready for a home cook. Never fabricate "
+            "measurements, never ask questions, and output ONLY valid compact JSON."
         ),
     )
 
     raw_response = str(agent(prompt))
     parsed = _extract_json_object(raw_response)
     return {
-        "title": parsed.get("title") or recipe_name or "Family Recipe",
-        "is_useful_recipe_stage": bool(parsed.get("is_useful_recipe_stage", True)),
-        "stage_label": parsed.get("stage_label") or "",
+        "title": parsed.get("title") or recipe_name or "Homemade Recipe",
+        "cuisine_tag": parsed.get("cuisine_tag") or (
+            "घरेलू रेसिपी" if language == "hindi" else "Homemade"
+        ),
+        "servings": parsed.get("servings") or "",
+        "total_time": parsed.get("total_time") or "",
         "summary": parsed.get("summary") or "",
         "ingredients": list(parsed.get("ingredients") or []),
         "steps": list(parsed.get("steps") or []),
@@ -761,10 +777,24 @@ def generate_bilingual_recipe_with_qwen(
     hindi_doc["steps"] = enrich_steps(hindi_doc.get("steps") or [])
     english_doc["steps"] = enrich_steps(english_doc.get("steps") or [])
 
+    # Pick final dish hero photo from the last useful stage's 'after' or 'during_peak' frame
+    hero_frame = None
+    if useful_observations:
+        last_efs = list(useful_observations[-1].get("evidence_frames") or [])
+        if last_efs:
+            hero_ordered = sorted(
+                last_efs,
+                key=lambda ef: {"after": 0, "during_peak": 1, "during": 2, "before": 3}.get(
+                    ef.get("role", "after"), 4
+                ),
+            )
+            hero_frame = hero_ordered[0].get("filename")
+
     return {
         "session_id": session_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model_id": settings.bedrock_model_id,
+        "hero_frame": hero_frame,
         "original_transcript_preserved": True,
         "explicit_spoken_measurements": explicit_measurements,
         "uncertainty_markers": deduplicate_uncertainty_markers(observations),

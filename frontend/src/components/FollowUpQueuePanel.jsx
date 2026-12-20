@@ -1,59 +1,43 @@
-import { useEffect, useState } from 'react';
-import {
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  HelpCircle,
-  Loader2,
-  Send,
-} from 'lucide-react';
+import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
 
 /**
- * Post-session interactive Follow-Up Q&A carousel (one question at a time).
- * Answering a question automatically updates the bilingual recipe above
- * and smoothly advances to the next pending question, with "1 of N" pagination below.
+ * Compact Needs Confirmation card matching Stitch VideoAndTranscriptProof.html.
+ * Submitting an item confirms either the typed override or the AI estimate via backend API.
  */
 export default function FollowUpQueuePanel({
   sessionId,
   apiBaseUrl,
-  cookName = 'Dadi',
   followUps = [],
   onFollowUpsChange,
   onRecipeChange,
+  onJumpToTimestamp,
 }) {
-  const [activeIndex, setActiveIndex] = useState(0);
   const [drafts, setDrafts] = useState({});
   const [submittingId, setSubmittingId] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
-
-  // Keep activeIndex within bounds whenever followUps changes
-  useEffect(() => {
-    if (!Array.isArray(followUps) || followUps.length === 0) return;
-    setActiveIndex((prev) => {
-      if (prev >= followUps.length) {
-        const firstPending = followUps.findIndex((t) => !t.resolved);
-        return firstPending >= 0 ? firstPending : 0;
-      }
-      return prev;
-    });
-  }, [followUps]);
 
   if (!Array.isArray(followUps) || followUps.length === 0) {
     return null;
   }
 
   const base = (apiBaseUrl || '').replace(/\/$/, '');
-  const totalCount = followUps.length;
-  const safeIndex = Math.min(Math.max(0, activeIndex), totalCount - 1);
-  const ticket = followUps[safeIndex];
   const pendingCount = followUps.filter((t) => !t.resolved).length;
-  const resolvedCount = totalCount - pendingCount;
 
-  const submitAnswerValue = async (rawAnswer) => {
+  const submitAnswer = async (ticket, rawAnswer) => {
     const answer = String(rawAnswer || '').trim();
-    if (!answer || !sessionId || !base) return;
+    if (!answer) return;
 
+    // Preview mode (no backend session) resolves locally
+    if (String(ticket.id || '').startsWith('fu-preview-')) {
+      const nextList = followUps.map((item) =>
+        item.id === ticket.id ? { ...item, resolved: true, answer } : item
+      );
+      onFollowUpsChange?.(nextList);
+      return;
+    }
+
+    if (!sessionId || !base) return;
     setSubmittingId(ticket.id);
     setErrorMsg(null);
     try {
@@ -92,236 +76,119 @@ export default function FollowUpQueuePanel({
         delete next[ticket.id];
         return next;
       });
-
-      // Automatically swipe/advance to the next unanswered question
-      const nextUnresolvedAfter = nextList.findIndex(
-        (item, idx) => idx > safeIndex && !item.resolved
-      );
-      if (nextUnresolvedAfter >= 0) {
-        setActiveIndex(nextUnresolvedAfter);
-      } else {
-        const anyUnresolved = nextList.findIndex((item) => !item.resolved);
-        if (anyUnresolved >= 0) {
-          setActiveIndex(anyUnresolved);
-        } else if (safeIndex < nextList.length - 1) {
-          setActiveIndex(safeIndex + 1);
-        }
-      }
     } catch (err) {
-      setErrorMsg(err?.message || 'Could not save clarification answer.');
+      setErrorMsg(err?.message || 'Could not save confirmation.');
     } finally {
       setSubmittingId(null);
     }
   };
 
-  const handleSubmitAnswer = async (e) => {
-    e.preventDefault();
-    await submitAnswerValue(drafts[ticket.id] || '');
-  };
-
-  const isResolved = Boolean(ticket.resolved);
-  const isSaving = submittingId === ticket.id;
-  const imgSrc =
-    ticket.imageRef && base && sessionId
-      ? ticket.imageRef.startsWith('data:') ||
-        ticket.imageRef.startsWith('http')
-        ? ticket.imageRef
-        : `${base}/api/video-sessions/${encodeURIComponent(
-            sessionId
-          )}/frames/${encodeURIComponent(ticket.imageRef)}`
-      : null;
-
   return (
-    <div className="followup-panel" aria-labelledby="followup-panel-heading">
-      <div className="followup-panel-header">
-        <div className="followup-title-group">
-          <HelpCircle size={17} className="card-icon" aria-hidden="true" />
-          <div>
-            <h3 id="followup-panel-heading" className="followup-heading">
-              Quick Follow-Up Questions for {cookName}
-            </h3>
-            <p className="followup-subtitle">
-              Answer one by one — Hindi &amp; English recipe cards update
-              automatically.
-            </p>
-          </div>
-        </div>
-        <span
-          className={`status-pill ${
-            pendingCount === 0 ? 'status-pill-mint' : 'status-pill-blush'
-          }`}
-        >
+    <article className="stitch-confirm-card" aria-labelledby="confirm-card-heading">
+      <header className="stitch-confirm-header">
+        <h2 id="confirm-card-heading" className="stitch-confirm-title">
+          Needs confirmation
+        </h2>
+        <span className="stitch-confirm-count">
           {pendingCount === 0
-            ? `All ${resolvedCount} clarified ✓`
-            : `${pendingCount} pending`}
+            ? 'All confirmed'
+            : `${pendingCount} estimated ${pendingCount === 1 ? 'amount' : 'amounts'}`}
         </span>
-      </div>
+      </header>
 
       {errorMsg && (
-        <div className="inline-alert" role="alert">
+        <div className="clean-alert" role="alert">
           <span>{errorMsg}</span>
         </div>
       )}
 
-      {/* Single Active Question Card (auto-slides to next after Save) */}
-      <div
-        key={ticket.id}
-        className={`followup-item followup-slide-card ${
-          isResolved ? 'is-resolved' : ''
-        }`}
-      >
-        <div className="followup-item-top">
-          {imgSrc && (
-            <img
-              src={imgSrc}
-              alt={`Moment at ${ticket.timestampFormatted || '00:00'}`}
-              className="followup-thumb"
-              loading="lazy"
-            />
-          )}
-          <div className="followup-item-body">
-            <div className="followup-meta-row">
+      {followUps.map((ticket) => {
+        const isResolved = Boolean(ticket.resolved);
+        const isSaving = submittingId === ticket.id;
+        const estimate = ticket.metadata?.predictedEstimate || '';
+        const spokenText = ticket.metadata?.spokenText || '';
+        const translationText = ticket.metadata?.translationText || '';
+        const draftVal = drafts[ticket.id] || '';
+        const placeholderText = estimate
+          ? `e.g. ${estimate.replace(/^~/, '').split('–')[0]}`
+          : 'e.g. 2 tbsp';
+
+        return (
+          <div key={ticket.id} className="stitch-confirm-row">
+            <div className="stitch-confirm-top">
+              <p className="stitch-confirm-quote">
+                {spokenText ? `“${spokenText}”` : ticket.question}{' '}
+                {translationText && (
+                  <span className="stitch-confirm-trans">(“{translationText}”)</span>
+                )}
+              </p>
               {ticket.timestampFormatted && (
-                <span className="recipe-step-time">
-                  <Clock size={11} aria-hidden="true" />
-                  <span>{ticket.timestampFormatted}</span>
-                </span>
-              )}
-              <span
-                className={`followup-priority-tag is-${
-                  ticket.priority || 'medium'
-                }`}
-              >
-                {ticket.priority || 'medium'} priority
-              </span>
-              {isResolved && (
-                <span className="followup-answered-tag">
-                  <CheckCircle2 size={12} aria-hidden="true" />
-                  <span>Answered</span>
-                </span>
+                <button
+                  type="button"
+                  className="stitch-confirm-ts"
+                  onClick={() =>
+                    onJumpToTimestamp?.({
+                      timestamp_sec: ticket.timestampSeconds,
+                      timestamp_formatted: ticket.timestampFormatted,
+                    })
+                  }
+                >
+                  {ticket.timestampFormatted}
+                </button>
               )}
             </div>
 
-            <p className="followup-question">{ticket.question}</p>
+            <div className="stitch-confirm-bottom">
+              <span className="stitch-confirm-est">
+                {isResolved ? (
+                  <>
+                    Confirmed: <strong>{ticket.answer}</strong>
+                  </>
+                ) : estimate ? (
+                  <>
+                    Estimate: <strong>{estimate}</strong>
+                  </>
+                ) : (
+                  'Enter amount'
+                )}
+              </span>
 
-            {ticket.metadata?.spokenText && (
-              <p className="followup-spoken-quote">
-                “{ticket.metadata.spokenText}”
-              </p>
-            )}
-
-            {ticket.metadata?.predictedEstimate && !isResolved && (
-              <div className="followup-estimate-row">
-                <span className="followup-estimate-pill">
-                  AI estimate: <strong>{ticket.metadata.predictedEstimate}</strong>
-                </span>
+              <div className="stitch-confirm-actions">
+                {!isResolved && (
+                  <input
+                    type="text"
+                    className="stitch-confirm-input"
+                    value={draftVal}
+                    onChange={(e) =>
+                      setDrafts((prev) => ({
+                        ...prev,
+                        [ticket.id]: e.target.value,
+                      }))
+                    }
+                    placeholder={placeholderText}
+                    aria-label={`Override quantity for ${spokenText || ticket.question}`}
+                    disabled={isSaving}
+                  />
+                )}
                 <button
                   type="button"
-                  className="btn btn-sm followup-confirm-btn"
-                  disabled={isSaving}
-                  onClick={() =>
-                    submitAnswerValue(ticket.metadata.predictedEstimate)
-                  }
-                >
-                  <CheckCircle2 size={13} aria-hidden="true" />
-                  <span>Confirm</span>
-                </button>
-              </div>
-            )}
-
-            {isResolved ? (
-              <div className="followup-saved-answer">
-                <span className="followup-answer-label">
-                  {cookName}&apos;s clarification:
-                </span>{' '}
-                <span className="followup-answer-text">{ticket.answer}</span>
-              </div>
-            ) : (
-              <form
-                className="followup-answer-form"
-                onSubmit={handleSubmitAnswer}
-              >
-                <input
-                  type="text"
-                  className="followup-answer-input"
-                  value={drafts[ticket.id] || ''}
-                  onChange={(e) =>
-                    setDrafts((prev) => ({
-                      ...prev,
-                      [ticket.id]: e.target.value,
-                    }))
-                  }
-                  placeholder="e.g., 2 tablespoons, 1 cup, a little..."
-                  aria-label={`Answer for: ${ticket.question}`}
-                  disabled={isSaving}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm followup-save-btn"
-                  disabled={isSaving || !(drafts[ticket.id] || '').trim()}
+                  className="stitch-confirm-btn"
+                  disabled={isResolved || isSaving || (!draftVal.trim() && !estimate)}
+                  onClick={() => submitAnswer(ticket, draftVal.trim() || estimate)}
                 >
                   {isSaving ? (
-                    <Loader2
-                      size={14}
-                      className="spin-icon"
-                      aria-hidden="true"
-                    />
+                    <Loader2 size={13} className="spin-icon" aria-hidden="true" />
+                  ) : isResolved ? (
+                    'Confirmed'
                   ) : (
-                    <Send size={13} aria-hidden="true" />
+                    'Confirm'
                   )}
-                  <span>{isSaving ? 'Saving...' : 'Save'}</span>
                 </button>
-              </form>
-            )}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-
-      {/* Pagination Footer: ← Prev | 1 of N + Dots | Next → */}
-      <div className="followup-pager" aria-label="Follow-up question navigation">
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm followup-nav-btn"
-          disabled={safeIndex === 0}
-          onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
-        >
-          <ChevronLeft size={15} aria-hidden="true" />
-          <span>Prev</span>
-        </button>
-
-        <div className="followup-pager-center">
-          <span className="followup-counter">
-            {safeIndex + 1} of {totalCount}
-          </span>
-          <div className="followup-dots" role="tablist" aria-label="Questions">
-            {followUps.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={idx === safeIndex}
-                aria-label={`Question ${idx + 1} of ${totalCount}${
-                  item.resolved ? ' (answered)' : ''
-                }`}
-                className={`followup-dot ${
-                  idx === safeIndex ? 'is-active' : ''
-                } ${item.resolved ? 'is-done' : ''}`}
-                onClick={() => setActiveIndex(idx)}
-              />
-            ))}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm followup-nav-btn"
-          disabled={safeIndex >= totalCount - 1}
-          onClick={() => setActiveIndex((i) => Math.min(totalCount - 1, i + 1))}
-        >
-          <span>Next</span>
-          <ChevronRight size={15} aria-hidden="true" />
-        </button>
-      </div>
-    </div>
+        );
+      })}
+    </article>
   );
 }

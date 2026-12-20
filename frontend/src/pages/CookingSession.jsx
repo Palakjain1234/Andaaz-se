@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Video } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import Header from '../components/Header.jsx';
 import CameraPreview from '../components/CameraPreview.jsx';
 import AudioRecorder from '../components/AudioRecorder.jsx';
 import TranscriptPanel from '../components/TranscriptPanel.jsx';
 import AutonomousTimeline from '../components/AutonomousTimeline.jsx';
 import RecipeView from '../components/RecipeView.jsx';
+import VideoProofView from '../components/VideoProofView.jsx';
 import CookingControls from '../components/CookingControls.jsx';
 import VideoUploadPanel from '../components/VideoUploadPanel.jsx';
 import { useCamera } from '../hooks/useCamera.js';
@@ -16,140 +18,281 @@ const DEFAULT_API_BASE_URL = 'http://localhost:4000';
 
 const SAMPLE_PREVIEW_RECIPE = {
   hindi: {
-    title: 'दादी का गाजर का हलवा',
-    summary: 'धीमी आंच पर देसी घी में भुनी लाल गाजर, गाढ़े दूध और इलायची-मेवे से बना पारंपरिक हलवा।',
-    servings: '4–6 लोग',
-    total_time: '45 मिनट',
+    title: 'आलू गोभी मसाला',
+    cuisine_tag: 'उत्तर भारतीय',
+    servings: '4 लोगों के लिए',
+    total_time: '35 मिनट',
     ingredients: [
-      { name: 'कद्दूकस की हुई लाल गाजर', quantity: '1 किलो', clarified: true },
-      { name: 'देसी घी', quantity: '3 बड़े चम्मच', clarified: false },
-      { name: 'फुल क्रीम दूध', quantity: '1 लीटर', clarified: false },
-      { name: 'चीनी', quantity: '½ कप (स्वादानुसार)', clarified: false },
-      { name: 'हरी इलायची पाउडर', quantity: '½ छोटा चम्मच', clarified: false },
-      { name: 'कटे हुए काजू और बादाम', quantity: '2 बड़े चम्मच', clarified: false },
-      { name: 'किशमिश', quantity: '1 बड़ा चम्मच', clarified: false },
+      { name: 'गोभी के टुकड़े (मध्यम फूलगोभी)', quantity: '1', clarified: true },
+      { name: 'आलू (छीलकर कटे हुए)', quantity: '2 मध्यम', clarified: false },
+      { name: 'सरसों का तेल', quantity: '2 बड़े चम्मच', clarified: false },
+      { name: 'साबुत जीरा', quantity: '1 छोटा चम्मच', clarified: false },
+      { name: 'बारीक कटा अदरक', quantity: '1 बड़ा चम्मच', clarified: false },
+      { name: 'हरी मिर्च (लंबी कटी)', quantity: '2', clarified: false },
+      { name: 'हल्दी पाउडर', quantity: '½ छोटा चम्मच', clarified: false },
+      { name: 'कश्मीरी लाल मिर्च पाउडर', quantity: '1 छोटा चम्मच', clarified: false },
+      { name: 'नमक', quantity: '1 छोटा चम्मच', confidence: 'low', clarified: false },
+      { name: 'ताज़ा हरा धनिया', quantity: '2 बड़े चम्मच', clarified: false },
     ],
     steps: [
       {
         step_number: 1,
-        timestamp_sec: 15,
-        timestamp_formatted: '00:15',
-        instruction: 'गाजर को अच्छे से धोकर छील लें और मोटे कद्दूकस से घिस लें। एक भारी तले की कड़ाही को मध्यम आंच पर गरम करें।',
-        visual_cues: 'गाजर एक समान लच्छों में कद्दूकस हो जाए।',
+        timestamp_sec: 18,
+        timestamp_formatted: '00:18',
+        instruction:
+          'एक भारी कड़ाही में मध्यम-तेज़ आंच पर सरसों का तेल गरम करें। तेल गरम होने पर जीरा, अदरक और हरी मिर्च डालकर 20 सेकंड भूनें।',
+        original_speech_excerpts: [
+          {
+            text: 'सबसे पहले कड़ाही में दो बड़े चम्मच सरसों का तेल गरम करेंगे और जीरा डालेंगे।',
+            translation: 'First, heat two tablespoons of mustard oil in the pan and add cumin seeds.',
+          },
+        ],
       },
       {
         step_number: 2,
         timestamp_sec: 45,
         timestamp_formatted: '00:45',
-        instruction: 'कड़ाही में देसी घी गरम करें। कद्दूकस की हुई गाजर डालें और मध्यम आंच पर 8–10 मिनट तक लगातार चलाते हुए भूनें जब तक गाजर नरम न हो जाए।',
-        visual_cues: 'गाजर हल्की सिकुड़ जाए, रंग चमकदार नारंगी हो जाए और घी की खुशबू आने लगे।',
-        original_speech_excerpts: [{ text: 'इतना सा घी डाल के गाजर को अच्छे से भून लो।' }],
+        instruction:
+          'कटे हुए आलू और गोभी डालें। 3 से 4 मिनट तक अच्छी तरह चलाते हुए भूनें जब तक किनारों पर हल्का सुनहरा रंग न आ जाए।',
       },
       {
         step_number: 3,
-        timestamp_sec: 380,
-        timestamp_formatted: '06:20',
-        instruction: 'अब इसमें फुल क्रीम दूध डालें और उबाल आने दें। आंच को धीमा-मध्यम रखें और बीच-बीच में चलाते हुए दूध को गाढ़ा होने तक पकाएं (लगभग 20–25 मिनट)।',
-        visual_cues: 'दूध आधा रह जाए और कड़ाही के किनारों पर हल्का मावा दिखने लगे।',
-        original_speech_excerpts: [{ text: 'देखो ऐसा रंग आ जाए तब दूध डालना है।' }],
+        timestamp_sec: 72,
+        timestamp_formatted: '01:12',
+        instruction:
+          'हल्दी, कश्मीरी लाल मिर्च और नमक डालकर हल्के हाथ से मिलाएं ताकि मसाले सब्जियों पर समान रूप से लग जाएं।',
+        original_speech_excerpts: [
+          {
+            text: 'अब इसमें हल्दी, कश्मीरी लाल मिर्च और थोड़ा सा नमक अंदाज़ से डाल देंगे।',
+            translation: 'Now add turmeric, Kashmiri red chili, and a little salt to taste.',
+          },
+        ],
       },
       {
         step_number: 4,
-        timestamp_sec: 540,
-        timestamp_formatted: '09:00',
-        instruction: 'जब दूध लगभग सूख जाए, तब चीनी डालें और अच्छी तरह मिलाएं। चीनी डालने के बाद हलवा थोड़ा पानी छोड़ेगा, इसलिए 5–7 मिनट और भूनें।',
-        visual_cues: 'हलवा कड़ाही के किनारे छोड़ने लगे और ऊपर हल्का घी चमकने लगे।',
-      },
-      {
-        step_number: 5,
-        timestamp_sec: 630,
-        timestamp_formatted: '10:30',
-        instruction: 'इलायची पाउडर, कटे हुए काजू-बादाम और किशमिश डालकर 2 मिनट मिलाएं। गैस बंद करें और गरमागरम परोसें।',
-        visual_cues: 'हलवा रसीला, चमकदार और अच्छी तरह बंधा हुआ दिखे।',
+        timestamp_sec: 124,
+        timestamp_formatted: '02:04',
+        instruction:
+          'ढककर धीमी आंच पर 15 मिनट पकाएं, बीच में एक बार चला दें। आलू नरम होने पर ताज़ा हरा धनिया डालकर गरमा-गरम परोसें।',
       },
     ],
-    tips: [
-      'तेज़ आंच पर दूध न सुखाएं, वरना हलवा नीचे लग सकता है।',
-      'ताज़ी लाल सर्दियों की गाजर से हलवे का रंग और स्वाद सबसे अच्छा आता है।',
-    ],
-    uncertainties: ['चीनी की सटीक मात्रा गाजर की मिठास के अनुसार कम या ज्यादा हो सकती है।'],
+    tips: ['धीमी आंच पर ढककर पकाने से गोभी अपने भाप में नरम होती है और टूटती नहीं।'],
   },
   english: {
-    title: "Dadi's Gajar ka Halwa",
-    summary: 'Classic slow-cooked carrot pudding made with grated red carrots, desi ghee, full-cream milk, cardamom, and toasted nuts.',
-    servings: '4–6 servings',
-    total_time: '45 mins',
+    title: 'Aloo Gobhi Masala',
+    cuisine_tag: 'North Indian',
+    servings: '4 servings',
+    total_time: '35 mins',
     ingredients: [
-      { name: 'Grated red carrots', quantity: '1 kg', clarified: true },
-      { name: 'Desi ghee', quantity: '3 tbsp', clarified: false },
-      { name: 'Full-cream milk', quantity: '1 litre', clarified: false },
-      { name: 'Sugar', quantity: '1/2 cup (to taste)', clarified: false },
-      { name: 'Green cardamom powder', quantity: '1/2 tsp', clarified: false },
-      { name: 'Chopped cashews & almonds', quantity: '2 tbsp', clarified: false },
-      { name: 'Raisins', quantity: '1 tbsp', clarified: false },
+      { name: 'medium cauliflower, cut into bite-size florets', quantity: '1', clarified: true },
+      { name: 'medium potatoes, peeled and cubed', quantity: '2', clarified: false },
+      { name: 'mustard oil (or neutral cooking oil)', quantity: '2 tbsp', clarified: false },
+      { name: 'whole cumin seeds', quantity: '1 tsp', clarified: false },
+      { name: 'fresh ginger, finely julienned', quantity: '1 tbsp', clarified: false },
+      { name: 'green chilies, slit lengthwise', quantity: '2', clarified: false },
+      { name: 'ground turmeric', quantity: '½ tsp', clarified: false },
+      { name: 'Kashmiri red chili powder', quantity: '1 tsp', clarified: false },
+      { name: 'kosher salt', quantity: '1 tsp', confidence: 'low', clarified: false },
+      { name: 'fresh cilantro, chopped', quantity: '2 tbsp', clarified: false },
     ],
     steps: [
       {
         step_number: 1,
-        timestamp_sec: 15,
-        timestamp_formatted: '00:15',
-        instruction: 'Wash, peel, and coarsely grate the red carrots. Set a heavy-bottomed kadhai or Dutch oven over medium heat.',
-        visual_cues: 'Evenly grated carrot shreds with excess surface moisture patted dry.',
+        timestamp_sec: 18,
+        timestamp_formatted: '00:18',
+        instruction:
+          'Heat mustard oil in a wide heavy-bottomed pan over medium-high heat until shimmering. Add cumin seeds, julienned ginger, and slit green chilies, letting them crackle for 20 seconds until fragrant.',
+        original_speech_excerpts: [
+          {
+            text: 'सबसे पहले कड़ाही में दो बड़े चम्मच सरसों का तेल गरम करेंगे और जीरा डालेंगे।',
+            translation: 'First, heat two tablespoons of mustard oil in the pan and add cumin seeds.',
+          },
+        ],
       },
       {
         step_number: 2,
         timestamp_sec: 45,
         timestamp_formatted: '00:45',
-        instruction: 'Melt the desi ghee in the kadhai, add the grated carrots, and sauté on medium heat for 8–10 minutes, stirring frequently until softened.',
-        visual_cues: 'Carrots shrink slightly, turn glossy bright orange, and release a sweet roasted aroma.',
-        original_speech_excerpts: [
-          {
-            text: 'इतना सा घी डाल के गाजर को अच्छे से भून लो।',
-            translation: 'Add this much ghee and roast the carrots well.',
-          },
-        ],
+        instruction:
+          'Toss in the cubed potatoes and cauliflower florets. Stir well for 3 to 4 minutes so every piece is lightly coated in the spiced oil and begins to turn golden at the edges.',
       },
       {
         step_number: 3,
-        timestamp_sec: 380,
-        timestamp_formatted: '06:20',
-        instruction: 'Pour in the full-cream milk and bring to a gentle boil. Lower to medium-low heat and simmer for 20–25 minutes, stirring occasionally so the milk reduces evenly.',
-        visual_cues: 'Milk reduces by more than half and soft khoya-like granules form along the edges.',
+        timestamp_sec: 72,
+        timestamp_formatted: '01:12',
+        instruction:
+          'Sprinkle in the turmeric, Kashmiri red chili powder, and salt. Fold gently to coat the vegetables evenly without breaking the florets.',
         original_speech_excerpts: [
           {
-            text: 'देखो ऐसा रंग आ जाए तब दूध डालना है।',
-            translation: 'Look, once it reaches this color, add the milk.',
+            text: 'अब इसमें हल्दी, कश्मीरी लाल मिर्च और थोड़ा सा नमक अंदाज़ से डाल देंगे।',
+            translation: 'Now add turmeric, Kashmiri red chili, and a little salt to taste.',
           },
         ],
       },
       {
         step_number: 4,
-        timestamp_sec: 540,
-        timestamp_formatted: '09:00',
-        instruction: 'Once the milk is mostly absorbed, stir in the sugar. The mixture will loosen briefly—keep cooking and stirring for 5–7 minutes until thick again.',
-        visual_cues: 'Halwa pulls away cleanly from the sides of the pan with a light sheen of ghee.',
-      },
-      {
-        step_number: 5,
-        timestamp_sec: 630,
-        timestamp_formatted: '10:30',
-        instruction: 'Fold in the cardamom powder, chopped cashews, almonds, and raisins. Cook for 2 more minutes, then turn off the heat and serve warm.',
-        visual_cues: 'Rich, moist, glossy texture with fragrant cardamom and nuts distributed throughout.',
+        timestamp_sec: 124,
+        timestamp_formatted: '02:04',
+        instruction:
+          'Cover tightly and cook on low heat for 15 minutes, stirring once halfway through, until the potatoes are fork-tender. Finish with chopped fresh cilantro and serve warm.',
       },
     ],
-    tips: [
-      'Avoid high flame while reducing milk so the base does not scorch.',
-      'Sweet winter red carrots give the best natural color and flavor.',
-    ],
-    uncertainties: ['Exact sugar sweetness depends on how sweet the carrots are.'],
+    tips: ['Cooking covered on low heat steams the cauliflower gently so florets hold their shape.'],
   },
 };
 
-function isRecipePreviewMode() {
-  return (
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('preview') === 'recipe'
-  );
+const SAMPLE_PREVIEW_TRANSCRIPT = [
+  {
+    id: 'preview-1',
+    timestampSeconds: 15,
+    timestampFormatted: '00:15',
+    text: 'सबसे पहले कड़ाही में दो बड़े चम्मच सरसों का तेल गरम करेंगे और जीरा डालेंगे।',
+    translation: 'First, heat two tablespoons of mustard oil in the pan and add cumin seeds.',
+  },
+  {
+    id: 'preview-2',
+    timestampSeconds: 45,
+    timestampFormatted: '00:45',
+    text: 'अब इसमें इतना सा घी डालकर कटे हुए आलू और गोभी को अच्छे से भून लें।',
+    translation: 'Now add this much ghee and sauté the cubed potatoes and cauliflower florets well.',
+  },
+  {
+    id: 'preview-3',
+    timestampSeconds: 72,
+    timestampFormatted: '01:12',
+    text: 'आधी चम्मच हल्दी, कश्मीरी लाल मिर्च और थोड़ा सा नमक अंदाज़ से डाल दें।',
+    translation: 'Add half a teaspoon of turmeric, Kashmiri red chili powder, and a little salt to taste.',
+  },
+  {
+    id: 'preview-4',
+    timestampSeconds: 100,
+    timestampFormatted: '01:40',
+    text: 'धीमी आंच पर ढककर पंद्रह मिनट पकने दें, बीच में एक बार चला दें।',
+    translation: 'Cover and cook on low heat for fifteen minutes, stirring once halfway through.',
+  },
+  {
+    id: 'preview-5',
+    timestampSeconds: 124,
+    timestampFormatted: '02:04',
+    text: 'ऊपर से ताज़ा हरा धनिया और अदरक के लच्छे डालकर गरमा-गरम परोसें।',
+    translation: 'Finish with fresh chopped cilantro and ginger juliennes, then serve warm.',
+  },
+];
+
+const SAMPLE_PREVIEW_OBSERVATIONS = [
+  {
+    moment_id: 'm-1',
+    stage_label: 'Tempering',
+    timestamp_start: 15,
+    timestamp_formatted: '00:15',
+    ingredients: ['Mustard oil', 'cumin seeds'],
+    quantities: ['2 tbsp', '1 tsp'],
+    evidence_frames: [
+      {
+        frame_id: 'f-1',
+        timestamp: 15,
+        timestamp_formatted: '00:15',
+        directUrl: '/preview/frame_01_tempering.jpg',
+      },
+    ],
+  },
+  {
+    moment_id: 'm-2',
+    stage_label: 'Sautéing',
+    timestamp_start: 45,
+    timestamp_formatted: '00:45',
+    ingredients: ['Ghee', 'potatoes', 'cauliflower'],
+    quantities: ['~2–3 tbsp', '2 + 1'],
+    evidence_frames: [
+      {
+        frame_id: 'f-2',
+        timestamp: 45,
+        timestamp_formatted: '00:45',
+        directUrl: '/preview/frame_04_potatoes.jpg',
+      },
+    ],
+  },
+  {
+    moment_id: 'm-3',
+    stage_label: 'Spices added',
+    timestamp_start: 72,
+    timestamp_formatted: '01:12',
+    ingredients: ['Turmeric', 'Kashmiri chili', 'salt'],
+    quantities: ['½ tsp', '1 tsp', '~1 tsp'],
+    evidence_frames: [
+      {
+        frame_id: 'f-3',
+        timestamp: 72,
+        timestamp_formatted: '01:12',
+        directUrl: '/preview/frame_02_spices.jpg',
+      },
+    ],
+  },
+  {
+    moment_id: 'm-4',
+    stage_label: 'Simmering',
+    timestamp_start: 100,
+    timestamp_formatted: '01:40',
+    evidence_frames: [
+      {
+        frame_id: 'f-4',
+        timestamp: 100,
+        timestamp_formatted: '01:40',
+        directUrl: '/preview/frame_05_simmer.jpg',
+      },
+    ],
+  },
+  {
+    moment_id: 'm-5',
+    stage_label: 'Plating',
+    timestamp_start: 124,
+    timestamp_formatted: '02:04',
+    ingredients: ['Fresh cilantro', 'ginger juliennes'],
+    quantities: ['2 tbsp', '1 tbsp'],
+    evidence_frames: [
+      {
+        frame_id: 'f-5',
+        timestamp: 124,
+        timestamp_formatted: '02:04',
+        directUrl: '/preview/frame_03_plating.jpg',
+      },
+    ],
+  },
+];
+
+const SAMPLE_PREVIEW_FOLLOWUPS = [
+  {
+    id: 'fu-preview-1',
+    timestampSeconds: 45,
+    timestampFormatted: '00:45',
+    priority: 'medium',
+    resolved: false,
+    question: 'Confirm ghee amount added around 00:45',
+    metadata: {
+      spokenText: 'इतना सा घी',
+      translationText: 'this much ghee',
+      predictedEstimate: '~2–3 tbsp',
+    },
+  },
+  {
+    id: 'fu-preview-2',
+    timestampSeconds: 72,
+    timestampFormatted: '01:12',
+    priority: 'medium',
+    resolved: false,
+    question: 'Confirm salt amount added around 01:12',
+    metadata: {
+      spokenText: 'थोड़ा सा नमक',
+      translationText: 'a little salt',
+      predictedEstimate: '~1 tsp',
+    },
+  },
+];
+
+function getPreviewMode() {
+  if (typeof window === 'undefined') return null;
+  const val = new URLSearchParams(window.location.search).get('preview');
+  return val === 'recipe' || val === 'proof' ? val : null;
 }
 
 function createSessionId() {
@@ -157,21 +300,38 @@ function createSessionId() {
 }
 
 export default function CookingSession() {
-  const previewMode = isRecipePreviewMode();
+  const previewMode = getPreviewMode();
+  const isPreview = Boolean(previewMode);
   const [sessionId, setSessionId] = useState(createSessionId);
   const [recipeName, setRecipeName] = useState(
-    previewMode ? 'Gajar ka Halwa' : ''
+    isPreview ? 'Aloo Gobhi Masala' : ''
   );
-  const [cookName, setCookName] = useState('Dadi');
-  const [isSessionFinished, setIsSessionFinished] = useState(previewMode);
-  const [inputMode, setInputMode] = useState('upload'); // 'upload' (default) | 'live'
-  const [uploadPhase, setUploadPhase] = useState('idle'); // 'idle' | 'uploading' | 'transcribing' | 'done' | 'error'
-  const [uploadedSegments, setUploadedSegments] = useState([]);
+  const [cookName, setCookName] = useState('');
+  const [isSessionFinished, setIsSessionFinished] = useState(isPreview);
+  const [activeTab, setActiveTab] = useState(
+    previewMode === 'proof' ? 'proof' : 'recipe'
+  ); // 'recipe' | 'proof'
+  const [recipeLang, setRecipeLang] = useState('english'); // 'english' | 'hindi'
+  const [inputMode, setInputMode] = useState('upload'); // 'upload' | 'live'
+  const [uploadPhase, setUploadPhase] = useState('idle');
+  const [uploadedVideoUrl, setUploadedVideoUrl] = useState(null);
+  const [uploadedSegments, setUploadedSegments] = useState(
+    isPreview ? SAMPLE_PREVIEW_TRANSCRIPT : []
+  );
+  const [targetTimestampSec, setTargetTimestampSec] = useState(
+    previewMode === 'proof' ? 45 : null
+  );
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
-  const [observations, setObservations] = useState([]);
-  const [recipe, setRecipe] = useState(previewMode ? SAMPLE_PREVIEW_RECIPE : null);
-  const [followUps, setFollowUps] = useState([]);
-  const [analysisStatus, setAnalysisStatus] = useState(previewMode ? 'completed' : 'idle'); // 'idle' | 'observing' | 'processing' | 'completed' | 'failed'
+  const [observations, setObservations] = useState(
+    isPreview ? SAMPLE_PREVIEW_OBSERVATIONS : []
+  );
+  const [recipe, setRecipe] = useState(isPreview ? SAMPLE_PREVIEW_RECIPE : null);
+  const [followUps, setFollowUps] = useState(
+    isPreview ? SAMPLE_PREVIEW_FOLLOWUPS : []
+  );
+  const [analysisStatus, setAnalysisStatus] = useState(
+    isPreview ? 'completed' : 'idle'
+  );
   const [analysisError, setAnalysisError] = useState(null);
 
   const hasAttemptedAutoCameraRef = useRef(false);
@@ -181,12 +341,26 @@ export default function CookingSession() {
   const apiBaseUrl =
     import.meta.env.VITE_BACKEND_URL?.trim() || DEFAULT_API_BASE_URL;
 
+  const handleVideoUrlChange = useCallback((nextUrl) => {
+    setUploadedVideoUrl((prev) => {
+      if (prev && prev !== nextUrl) {
+        URL.revokeObjectURL(prev);
+      }
+      return nextUrl;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (uploadedVideoUrl) URL.revokeObjectURL(uploadedVideoUrl);
+    };
+  }, [uploadedVideoUrl]);
+
   const handleAudioClipSaved = useCallback(
     (clip) => {
       const currentSessionId = sessionIdRef.current;
       if (!currentSessionId || !clip?.blob) return;
 
-      // Automatically preserve original recorded audio on backend as evidence
       fetch(
         `${apiBaseUrl.replace(/\/$/, '')}/api/video-sessions/${encodeURIComponent(
           currentSessionId
@@ -200,9 +374,7 @@ export default function CookingSession() {
           },
           body: clip.blob,
         }
-      ).catch(() => {
-        // Non-fatal: clip remains available locally in browser memory
-      });
+      ).catch(() => {});
     },
     [apiBaseUrl]
   );
@@ -219,7 +391,6 @@ export default function CookingSession() {
     });
   }, []);
 
-  // Request camera permission automatically when in live mode
   useEffect(() => {
     if (inputMode === 'live' && !hasAttemptedAutoCameraRef.current) {
       hasAttemptedAutoCameraRef.current = true;
@@ -227,7 +398,6 @@ export default function CookingSession() {
     }
   }, [camera.startCamera, inputMode]);
 
-  // Automatically poll backend for live transcripts (during upload), autonomous observations & final bilingual recipe
   useEffect(() => {
     const isUploadingOrTranscribing =
       inputMode === 'upload' &&
@@ -281,7 +451,7 @@ export default function CookingSession() {
           setAnalysisError(data.analysis_error);
         }
       } catch {
-        // Non-fatal: never interrupt cooking session
+        // Non-fatal
       }
     };
 
@@ -302,16 +472,13 @@ export default function CookingSession() {
   ]);
 
   const handleStartSession = useCallback(async () => {
-    // Ensure camera is active as part of unified session setup
     if (!camera.isCameraActive) {
       await camera.startCamera();
     }
 
     const { started, stream } = await audio.startRecording();
     if (started) {
-      announce(
-        'Cooking session started. Audio, video, transcription, and visual observations are running automatically.'
-      );
+      announce('Cooking session started.');
       if (stream) {
         transcription.startTranscription(
           stream,
@@ -326,7 +493,7 @@ export default function CookingSession() {
           cameraStream,
           getTimestampSeconds: audio.getCurrentTimestampSeconds,
           recipeName,
-          cookName,
+          cookName: cookName || 'Chef',
         });
       }
     }
@@ -345,13 +512,12 @@ export default function CookingSession() {
     videoRecorder.stopVideoRecording();
     transcription.stopTranscription();
     audio.stopRecording();
-    announce(
-      'Recording paused while dish simmers or boils. Click Resume Recording whenever you are ready.'
-    );
+    announce('Recording paused.');
   }, [announce, audio, transcription, videoRecorder]);
 
   const handleFinishSession = useCallback(async () => {
     setIsSessionFinished(true);
+    setActiveTab('recipe');
     setAnalysisStatus('processing');
     setAnalysisError(null);
 
@@ -359,9 +525,7 @@ export default function CookingSession() {
     audio.finishAndRelease();
     camera.stopCamera();
 
-    announce(
-      'Cooking session finished. Automatically generating Hindi and English recipe from your recording.'
-    );
+    announce('Generating Hindi and English recipe from your recording.');
 
     const finalized = await videoRecorder.finalizeVideoSession(
       transcription.finalSegments,
@@ -378,21 +542,20 @@ export default function CookingSession() {
       setInputMode(nextMode);
       if (nextMode === 'upload') {
         camera.stopCamera();
-        announce('Switched to Upload Video mode.');
       } else {
         camera.startCamera();
-        announce('Switched to Live Recording mode.');
       }
     },
-    [announce, audio.isRecording, camera, inputMode]
+    [audio.isRecording, camera, inputMode]
   );
 
   const handleUploadComplete = useCallback(
     (result) => {
       setIsSessionFinished(true);
+      setActiveTab('recipe');
       setAnalysisError(null);
       setAnalysisStatus(result?.analysis_status || 'processing');
-      announce('Video uploaded. Automatically generating your recipe below.');
+      announce('Video uploaded. Generating recipe.');
     },
     [announce]
   );
@@ -401,6 +564,7 @@ export default function CookingSession() {
     videoRecorder.resetVideoRecording();
     transcription.resetTranscription();
     audio.resetRecording();
+    handleVideoUrlChange(null);
     setSessionId(createSessionId());
     setRecipeName('');
     setObservations([]);
@@ -410,242 +574,251 @@ export default function CookingSession() {
     setUploadPhase('idle');
     setAnalysisStatus('idle');
     setAnalysisError(null);
+    setTargetTimestampSec(null);
+    setActiveTab('recipe');
     setIsSessionFinished(false);
-    if (inputMode === 'live') {
-      camera.startCamera();
-    }
-    announce('Started a new cooking session.');
-  }, [announce, audio, camera, inputMode, transcription, videoRecorder]);
+    setInputMode('upload');
+    camera.stopCamera();
+    announce('Started a new recipe.');
+  }, [
+    announce,
+    audio,
+    camera,
+    handleVideoUrlChange,
+    transcription,
+    videoRecorder,
+  ]);
+
+  const handleJumpToProof = useCallback((step) => {
+    const sec =
+      typeof step?.timestamp_sec === 'number' && Number.isFinite(step.timestamp_sec)
+        ? step.timestamp_sec
+        : 0;
+    setTargetTimestampSec(sec);
+    setActiveTab('proof');
+  }, []);
+
+  const activeRecipeData =
+    (recipeLang === 'hindi' ? recipe?.hindi : recipe?.english) ||
+    recipe?.english ||
+    recipe?.hindi;
+
+  const displayTitle = activeRecipeData?.title || recipeName || 'Recipe';
+
+  const handleDownloadPdf = useCallback(() => {
+    const prevTitle = document.title;
+    document.title = `${displayTitle} - Andaaz Se`;
+    window.print();
+    setTimeout(() => {
+      document.title = prevTitle;
+    }, 500);
+  }, [displayTitle]);
+
+  const pendingFollowUpCount = followUps.filter((t) => !t.resolved).length;
+  const activeTranscriptSegments =
+    uploadedSegments.length > 0 ? uploadedSegments : transcription.finalSegments;
 
   const isPaused =
     !isSessionFinished && !audio.isRecording && audio.elapsedSeconds > 0;
 
-  const sessionSubtitle = isSessionFinished
-    ? 'Session finished — recipe ready below'
-    : audio.isRecording
-      ? 'Hands-free documentation in progress...'
-      : isPaused
-        ? 'Paused while dish simmers or boils...'
-        : 'Ready for hands-free cooking documentation';
-
   return (
-    <main className="session-main">
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {liveAnnouncement}
-      </div>
+    <>
+      <Header
+        showResultControls={isSessionFinished}
+        activeTab={activeTab}
+        lang={recipeLang}
+        onLangChange={setRecipeLang}
+        onDownloadPdf={handleDownloadPdf}
+        onNewRecipe={handleStartNewSession}
+        onBackToRecipe={() => setActiveTab('recipe')}
+        onTabChange={setActiveTab}
+        recipeTitle={displayTitle}
+        pendingFollowUpCount={pendingFollowUpCount}
+      />
 
-      {/* Blush Cooking Session Banner matching the mobile mockup */}
-      <section
-        className="session-banner-card"
-        aria-labelledby="cooking-session-heading"
+      <main
+        id="main-workspace"
+        className={`clean-main ${
+          isSessionFinished && activeTab === 'proof' ? 'is-wide' : ''
+        }`}
       >
-        <div className="session-banner-left">
-          <div className="session-banner-icon" aria-hidden="true">
-            <Video size={20} />
-          </div>
-          <div className="session-banner-copy">
-            <h1
-              id="cooking-session-heading"
-              tabIndex={-1}
-              className="session-banner-title"
-            >
-              Cooking Session
-            </h1>
-            <p className="session-banner-subtitle">{sessionSubtitle}</p>
-          </div>
+        <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+          {liveAnnouncement}
         </div>
 
-        {/* Compact inline dish & cook fields on desktop, tidy row below on mobile */}
-        <div className="session-banner-fields">
-          <input
-            id="recipe-name-input"
-            type="text"
-            className="banner-mini-input"
-            aria-label="Recipe Name"
-            value={recipeName}
-            onChange={(e) => setRecipeName(e.target.value)}
-            placeholder="Auto-detect dish (optional)"
-            disabled={isSessionFinished || audio.isRecording}
-          />
-          <input
-            id="cook-name-input"
-            type="text"
-            className="banner-mini-input is-cook"
-            aria-label="Cook's Name"
-            value={cookName}
-            onChange={(e) => setCookName(e.target.value)}
-            placeholder="Cook"
-            disabled={isSessionFinished || audio.isRecording}
-          />
-        </div>
-
-        <svg
-          className="session-banner-rays"
-          viewBox="0 0 36 44"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M8 8L18 15M4 22H16M8 36L18 29M18 4L24 12M18 40L24 32"
-            stroke="currentColor"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-        </svg>
-      </section>
-
-      {/* Input Mode Switch — Upload Video prioritized first */}
-      {!isSessionFinished && !audio.isRecording && (
-        <fieldset className="mode-switch">
-          <legend className="visually-hidden">Choose how to provide the cooking video</legend>
-          <div className="mode-switch-options">
-            <label className="mode-option">
-              <input
-                type="radio"
-                name="inputMode"
-                value="upload"
-                className="visually-hidden"
-                checked={inputMode === 'upload'}
-                onChange={() => handleSwitchMode('upload')}
-              />
-              <span className="mode-option-label">Upload Video</span>
-            </label>
-            <label className="mode-option">
-              <input
-                type="radio"
-                name="inputMode"
-                value="live"
-                className="visually-hidden"
-                checked={inputMode === 'live'}
-                onChange={() => handleSwitchMode('live')}
-              />
-              <span className="mode-option-label">Live Recording</span>
-            </label>
-          </div>
-        </fieldset>
-      )}
-
-      {/* Automatically Generated Bilingual Recipe + Post-Session Follow-Up Q&A */}
-      {isSessionFinished && (
-        <RecipeView
-          sessionId={sessionId}
-          apiBaseUrl={apiBaseUrl}
-          recipeName={recipeName}
-          cookName={cookName}
-          recipe={recipe}
-          onRecipeChange={setRecipe}
-          followUps={followUps}
-          onFollowUpsChange={setFollowUps}
-          analysisStatus={analysisStatus}
-          analysisError={analysisError}
-        />
-      )}
-
-      {inputMode === 'upload' ? (
-        /* Same 2-column studio layout as Live Recording: Upload Video on left + Live Transcript on right */
-        <div className="studio-grid">
-          <div className="studio-primary-col">
+        {!isSessionFinished ? (
+          inputMode === 'upload' ? (
             <VideoUploadPanel
               key={sessionId}
               sessionId={sessionId}
               apiBaseUrl={apiBaseUrl}
               recipeName={recipeName}
+              onRecipeNameChange={setRecipeName}
               cookName={cookName}
               onPhaseChange={setUploadPhase}
               onUploadComplete={handleUploadComplete}
+              onVideoUrlChange={handleVideoUrlChange}
+              onSwitchToLive={() => handleSwitchMode('live')}
+              transcriptSegments={uploadedSegments}
             />
+          ) : (
+            <div className="live-studio-wrap">
+              <div className="live-studio-topbar">
+                <button
+                  type="button"
+                  className="header-back-link"
+                  onClick={() => handleSwitchMode('upload')}
+                  disabled={audio.isRecording}
+                >
+                  <ArrowLeft size={16} aria-hidden="true" />
+                  <span>Back to upload</span>
+                </button>
+                <div className="live-studio-inputs">
+                  <input
+                    type="text"
+                    className="clean-text-input is-compact"
+                    value={recipeName}
+                    onChange={(e) => setRecipeName(e.target.value)}
+                    placeholder="Dish name (optional)"
+                    aria-label="Dish name"
+                    disabled={audio.isRecording}
+                  />
+                  <input
+                    type="text"
+                    className="clean-text-input is-compact"
+                    value={cookName}
+                    onChange={(e) => setCookName(e.target.value)}
+                    placeholder="Cook name (optional)"
+                    aria-label="Cook name"
+                    disabled={audio.isRecording}
+                  />
+                </div>
+              </div>
+
+              <div className="studio-grid">
+                <div className="studio-primary-col">
+                  <CameraPreview
+                    videoRef={camera.videoRef}
+                    status={camera.status}
+                    error={camera.error}
+                    canSwitchCamera={camera.canSwitchCamera}
+                    isRecording={audio.isRecording}
+                    isPaused={isPaused}
+                    elapsedSeconds={audio.elapsedSeconds}
+                    isSessionFinished={isSessionFinished}
+                    onStartCamera={camera.startCamera}
+                    onSwitchCamera={camera.switchCamera}
+                  />
+                </div>
+
+                <div className="studio-secondary-col">
+                  <AudioRecorder
+                    status={audio.status}
+                    error={audio.error}
+                    elapsedSeconds={audio.elapsedSeconds}
+                    isRecording={audio.isRecording}
+                    isPaused={isPaused}
+                    isSessionFinished={isSessionFinished}
+                    segments={audio.segments}
+                    onStartRecording={handleStartSession}
+                    onPauseRecording={handlePauseSession}
+                    onStopSession={handleFinishSession}
+                  />
+
+                  <TranscriptPanel
+                    cookName={cookName || 'Speaker'}
+                    isRecording={audio.isRecording}
+                    connectionStatus={transcription.connectionStatus}
+                    error={transcription.error}
+                    finalSegments={transcription.finalSegments}
+                    partialText={transcription.partialText}
+                  />
+                </div>
+              </div>
+
+              <AutonomousTimeline
+                sessionId={sessionId}
+                apiBaseUrl={apiBaseUrl}
+                observations={observations}
+                analysisStatus={analysisStatus}
+                isRecording={audio.isRecording}
+              />
+
+              <CookingControls
+                isRecording={audio.isRecording}
+                isPaused={isPaused}
+                isAudioRequesting={audio.status === 'requesting'}
+                isSessionFinished={isSessionFinished}
+                onStartSession={handleStartSession}
+                onFinishSession={handleFinishSession}
+                onStartNewSession={handleStartNewSession}
+              />
+            </div>
+          )
+        ) : (
+          <div className="result-workspace">
+            {activeTab === 'recipe' && (
+              <div className="result-tabs-bar" role="tablist" aria-label="Recipe views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'recipe'}
+                  className="result-tab-btn is-active"
+                  onClick={() => setActiveTab('recipe')}
+                >
+                  {recipeLang === 'hindi' ? 'रेसिपी' : 'Recipe'}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'proof'}
+                  className="result-tab-btn"
+                  onClick={() => setActiveTab('proof')}
+                >
+                  <span>{recipeLang === 'hindi' ? 'वीडियो और प्रमाण' : 'Video & Proof'}</span>
+                  {pendingFollowUpCount > 0 && (
+                    <span className="tab-count-badge">{pendingFollowUpCount}</span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'recipe' ? (
+              <RecipeView
+                sessionId={sessionId}
+                apiBaseUrl={apiBaseUrl}
+                recipeName={recipeName}
+                cookName={cookName}
+                lang={recipeLang}
+                recipe={recipe}
+                observations={observations}
+                onRecipeChange={setRecipe}
+                followUps={followUps}
+                onFollowUpsChange={setFollowUps}
+                analysisStatus={analysisStatus}
+                analysisError={analysisError}
+                onJumpToTimestamp={handleJumpToProof}
+              />
+            ) : (
+              <VideoProofView
+                sessionId={sessionId}
+                apiBaseUrl={apiBaseUrl}
+                cookName={cookName}
+                lang={recipeLang}
+                videoUrl={uploadedVideoUrl}
+                recipe={recipe}
+                observations={observations}
+                transcriptSegments={activeTranscriptSegments}
+                followUps={followUps}
+                onFollowUpsChange={setFollowUps}
+                onRecipeChange={setRecipe}
+                activeTimestampSec={targetTimestampSec}
+                onSelectTimestamp={setTargetTimestampSec}
+              />
+            )}
           </div>
-
-          <div className="studio-secondary-col">
-            <TranscriptPanel
-              cookName={cookName}
-              isRecording={
-                uploadPhase === 'uploading' || uploadPhase === 'transcribing'
-              }
-              connectionStatus={
-                uploadPhase === 'uploading'
-                  ? 'connecting'
-                  : uploadPhase === 'transcribing'
-                    ? 'recording'
-                    : uploadPhase === 'error'
-                      ? 'error'
-                      : 'disconnected'
-              }
-              error={null}
-              finalSegments={uploadedSegments}
-              partialText={
-                uploadPhase === 'transcribing' && uploadedSegments.length === 0
-                  ? 'Extracting audio and streaming to Amazon Transcribe (hi-IN)...'
-                  : ''
-              }
-            />
-          </div>
-        </div>
-      ) : (
-        /* Mobile: exact vertical stack; Desktop: 2-column studio grid */
-        <div className="studio-grid">
-          <div className="studio-primary-col">
-            <CameraPreview
-              videoRef={camera.videoRef}
-              status={camera.status}
-              error={camera.error}
-              canSwitchCamera={camera.canSwitchCamera}
-              isRecording={audio.isRecording}
-              isPaused={isPaused}
-              elapsedSeconds={audio.elapsedSeconds}
-              isSessionFinished={isSessionFinished}
-              onStartCamera={camera.startCamera}
-              onSwitchCamera={camera.switchCamera}
-            />
-          </div>
-
-          <div className="studio-secondary-col">
-            <AudioRecorder
-              status={audio.status}
-              error={audio.error}
-              elapsedSeconds={audio.elapsedSeconds}
-              isRecording={audio.isRecording}
-              isPaused={isPaused}
-              isSessionFinished={isSessionFinished}
-              segments={audio.segments}
-              onStartRecording={handleStartSession}
-              onPauseRecording={handlePauseSession}
-              onStopSession={handleFinishSession}
-            />
-
-            <TranscriptPanel
-              cookName={cookName}
-              isRecording={audio.isRecording}
-              connectionStatus={transcription.connectionStatus}
-              error={transcription.error}
-              finalSegments={transcription.finalSegments}
-              partialText={transcription.partialText}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Curated Key Cooking Moments Strip / Grid */}
-      <AutonomousTimeline
-        sessionId={sessionId}
-        apiBaseUrl={apiBaseUrl}
-        observations={observations}
-        analysisStatus={analysisStatus}
-        isRecording={audio.isRecording}
-      />
-
-      {/* Bottom Hero CTA + No Manual Photo Capture Note */}
-      {(inputMode === 'live' || isSessionFinished) && (
-        <CookingControls
-          isRecording={audio.isRecording}
-          isPaused={isPaused}
-          isAudioRequesting={audio.status === 'requesting'}
-          isSessionFinished={isSessionFinished}
-          onStartSession={handleStartSession}
-          onFinishSession={handleFinishSession}
-          onStartNewSession={handleStartNewSession}
-        />
-      )}
-    </main>
+        )}
+      </main>
+    </>
   );
 }
